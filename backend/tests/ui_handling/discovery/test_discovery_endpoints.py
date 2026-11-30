@@ -1,3 +1,4 @@
+from datetime import datetime
 from unittest import mock
 from unittest.mock import call
 
@@ -70,6 +71,72 @@ def test_get_list_converts_documents_to_ui_format(client, collections):
         "deleteAlreadyDiscovered": False, "deviceRules": valid_payload["deviceRules"],
     }]
     cursor.sort.return_value.skip.assert_called_once_with(0)
+
+
+@pytest.mark.parametrize("entry, query", [("", {}), ("retired-lan", {"key": "retired-lan"})])
+def test_results_count_accepts_an_entry_filter(client, collections, entry, query):
+    collections.count_documents.return_value = 3
+
+    response = client.get("/discovery/results/count", query_string={"entry": entry})
+
+    assert response.json == 3
+    collection, count_query = collections.count_documents.call_args.args
+    assert collection.name == "discovered_devices"
+    assert count_query == query
+
+
+def test_results_list_paginates_distinct_sightings_and_serializes_last_seen(client, collections):
+    cursor = mock.MagicMock()
+    document = {
+        "_id": "first-sighting",
+        "key": "retired-lan",
+        "ip": "2001:db8::1",
+        "subnet": "2001:db8::/64",
+        "port": "161",
+        "version": "3",
+        "group": "routers",
+        "secret": "snmpv3-secret-name",
+        "community": "",
+    }
+    last_seen = datetime(2026, 11, 26, 12, 30)
+    cursor.sort.return_value.skip.return_value.limit.return_value = [
+        {**document, "last_seen": last_seen, "scan_id": "internal"},
+        {**document, "_id": "second-sighting", "group": "lab", "last_seen": last_seen},
+    ]
+    collections.find.return_value = cursor
+
+    response = client.get("/discovery/results/2/10", query_string={"entry": "retired-lan"})
+
+    assert response.status_code == 200
+    assert response.cache_control.no_store
+    assert response.json == [
+        {**document, "lastSeen": "2026-11-26T12:30:00+00:00"},
+        {**document, "_id": "second-sighting", "group": "lab", "lastSeen": "2026-11-26T12:30:00+00:00"},
+    ]
+    collection, query, projection = collections.find.call_args.args
+    assert collection.name == "discovered_devices"
+    assert query == {"key": "retired-lan"}
+    assert "scan_id" not in projection
+    cursor.sort.assert_called_once_with([("key", 1), ("ip", 1), ("_id", 1)])
+    cursor.sort.return_value.skip.assert_called_once_with(10)
+    cursor.sort.return_value.skip.return_value.limit.assert_called_once_with(10)
+
+
+@pytest.mark.parametrize("page", ["0/20", "1/0", "1/101"])
+def test_results_list_rejects_invalid_pagination(client, collections, page):
+    assert client.get(f"/discovery/results/{page}").status_code == 400
+    collections.find.assert_not_called()
+
+
+def test_results_entry_options_include_historical_entry_names(client, collections):
+    with mock.patch("pymongo.collection.Collection.distinct", autospec=True, return_value=["retired-lan", "active-lan"]) as distinct:
+        response = client.get("/discovery/results/entries")
+
+    assert response.json == ["active-lan", "retired-lan"]
+    collection, field = distinct.call_args.args
+    assert collection.name == "discovered_devices"
+    assert field == "key"
+    collections.find.assert_not_called()
 
 
 def test_add_entry_success_marks_discovery_dirty(client, collections, mark_dirty):

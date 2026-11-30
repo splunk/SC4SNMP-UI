@@ -1,5 +1,7 @@
 import ipaddress
+import os
 import re
+from datetime import timezone
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -14,9 +16,13 @@ from SC4SNMP_UI_backend.apply_changes.tasks import job_available
 
 discovery_blueprint = Blueprint("discovery_blueprint", __name__)
 mongo_discovery = mongo_client.sc4snmp.discovery_ui
+mongo_discovered_devices = mongo_client[os.getenv("MONGO_DB", "sc4snmp")].discovered_devices
 mongo_groups = mongo_client.sc4snmp.groups_ui
 mongo_config = mongo_client.sc4snmp.config_collection
 discovery_conversion = DiscoveryConversion()
+RESULT_FIELDS = ("key", "subnet", "ip", "port", "version", "group", "secret", "community")
+RESULT_SORT = [("key", 1), ("ip", 1), ("_id", 1)]
+MAX_RESULTS_PER_PAGE = 100
 
 
 def _mark_discovery_dirty():
@@ -105,6 +111,55 @@ def get_discovery_list(page_num, per_page):
     page_num, per_page = int(page_num), int(per_page)
     rows = mongo_discovery.find().sort("_id", 1).skip((page_num - 1) * per_page).limit(per_page)
     return jsonify([discovery_conversion.backend2ui(row) for row in rows])
+
+
+def _results_filter():
+    entry = request.args.get("entry")
+    return {"key": entry} if entry else {}
+
+
+def _serialize_result(row):
+    last_seen = row.get("last_seen")
+    if last_seen is not None and last_seen.tzinfo is None:
+        last_seen = last_seen.replace(tzinfo=timezone.utc)
+    return {
+        "_id": str(row["_id"]),
+        **{field: row.get(field) for field in RESULT_FIELDS},
+        "lastSeen": last_seen.isoformat() if last_seen is not None else None,
+    }
+
+
+@discovery_blueprint.get("/discovery/results/entries")
+@login_required
+def get_discovered_device_entries():
+    return jsonify(sorted(mongo_discovered_devices.distinct("key")))
+
+
+@discovery_blueprint.get("/discovery/results/count")
+@login_required
+def get_discovered_device_count():
+    return jsonify(mongo_discovered_devices.count_documents(_results_filter()))
+
+
+@discovery_blueprint.get("/discovery/results/<int:page_num>/<int:per_page>")
+@login_required
+def get_discovered_devices(page_num, per_page):
+    offset = (page_num - 1) * per_page
+    if page_num < 1 or not 1 <= per_page <= MAX_RESULTS_PER_PAGE or offset >= 2**63:
+        return jsonify({
+            "message": f"Page or page size is out of range. Maximum page size is {MAX_RESULTS_PER_PAGE}."
+        }), 400
+
+    projection = {field: 1 for field in (*RESULT_FIELDS, "last_seen")}
+    rows = (
+        mongo_discovered_devices.find(_results_filter(), projection)
+        .sort(RESULT_SORT)
+        .skip(offset)
+        .limit(per_page)
+    )
+    response = jsonify([_serialize_result(row) for row in rows])
+    response.cache_control.no_store = True
+    return response
 
 
 @discovery_blueprint.route("/discovery/add", methods=["POST"])

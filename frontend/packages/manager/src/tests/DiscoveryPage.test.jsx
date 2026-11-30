@@ -1,7 +1,7 @@
 import React, { act } from 'react';
 import {expect, describe, jest, it, beforeEach} from '@jest/globals';
 import api from "../api";
-import {render, screen} from './custom_testing_lib/custom-testing-lib'
+import {fireEvent, render, screen, within} from './custom_testing_lib/custom-testing-lib'
 import "@testing-library/jest-dom"
 import DiscoveryPage from "../pages/DiscoveryPage";
 import {ButtonsContextProvider} from "../store/buttons-contx";
@@ -41,9 +41,10 @@ describe("DiscoveryPage", () => {
         api.get.mockReset();
     });
 
-    const mockStatus = (status) => api.get.mockImplementation((url) => {
+    const mockStatus = (status, results = () => Promise.resolve({data: []})) => api.get.mockImplementation((url, config) => {
         if (url === "/discovery/status") { return status; }
         if (url === "/discovery/count") { return Promise.resolve({data: 0}); }
+        if (url.startsWith("/discovery/results/")) { return results(url, config); }
         return Promise.resolve({data: []});
     });
 
@@ -63,5 +64,60 @@ describe("DiscoveryPage", () => {
         mockStatus(Promise.reject(new Error("boom")));
         await act(async () => renderPage());
         expect(screen.queryByText(bannerText)).not.toBeInTheDocument();
+    });
+
+    it("paginates saved devices and resets the page when filtering by a retained entry", async () => {
+        const lastSeen = "2026-11-26T12:30:00+00:00";
+        const device = {
+            _id: "sighting-1", key: "retired-lan", ip: "2001:db8::1", subnet: "2001:db8::/64",
+            port: "161", version: "3", group: "routers", secret: "snmpv3-secret-name",
+            community: "", lastSeen,
+        };
+        const sightings = [device, {...device, _id: "sighting-2", group: "lab"}];
+        mockStatus(Promise.resolve({data: {enabled: false}}), (url, config) => {
+            if (url === "/discovery/results/entries") { return Promise.resolve({data: ["retired-lan"]}); }
+            if (url === "/discovery/results/count") {
+                return Promise.resolve({data: config.params.entry ? sightings.length : 21});
+            }
+            if (url === "/discovery/results/2/20") {
+                return Promise.resolve({data: [{...device, _id: "other", ip: "10.0.0.1", key: "other-lan"}]});
+            }
+            return Promise.resolve({data: sightings});
+        });
+
+        await act(async () => renderPage());
+        expect(screen.getByRole("tab", {name: "Discovery entries"})).toHaveAttribute("aria-selected", "true");
+        expect(api.get).not.toHaveBeenCalledWith("/discovery/results/entries");
+
+        fireEvent.click(screen.getByRole("tab", {name: "Discovered devices"}));
+        const resultsPanel = screen.getByRole("tabpanel", {name: "Discovered devices"});
+        const table = await within(resultsPanel).findByRole("table");
+        expect(within(table).getByRole("columnheader", {name: /Last seen/})).toBeInTheDocument();
+        expect(within(table).getAllByText("2001:db8::1")).toHaveLength(2);
+        expect(within(table).getByText("routers")).toBeInTheDocument();
+        expect(within(table).getByText("lab")).toBeInTheDocument();
+        expect(within(table).getAllByTitle(lastSeen)[0]).toHaveAttribute("datetime", lastSeen);
+
+        fireEvent.click(screen.getByRole("button", {name: "Go to next page"}));
+        await screen.findByText("10.0.0.1");
+        expect(api.get).toHaveBeenCalledWith("/discovery/results/2/20", {params: {entry: ""}});
+
+        fireEvent.click(screen.getByRole("combobox", {name: /Entry.*All/}));
+        fireEvent.click(await screen.findByText("retired-lan"));
+        expect(await screen.findByText("lab")).toBeInTheDocument();
+        expect(api.get).toHaveBeenCalledWith("/discovery/results/count", {params: {entry: "retired-lan"}});
+        expect(api.get).toHaveBeenCalledWith("/discovery/results/1/20", {params: {entry: "retired-lan"}});
+        expect(screen.queryByText("10.0.0.1")).not.toBeInTheDocument();
+    });
+
+    it("shows an empty state before the first devices are saved", async () => {
+        mockStatus(Promise.resolve({data: {enabled: true}}), (url) => (
+            Promise.resolve({data: url === "/discovery/results/count" ? 0 : []})
+        ));
+
+        await act(async () => renderPage());
+        fireEvent.click(screen.getByRole("tab", {name: "Discovered devices"}));
+
+        expect(await screen.findByText("No discovered devices are saved yet.")).toBeInTheDocument();
     });
 });

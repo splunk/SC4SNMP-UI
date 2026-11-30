@@ -25,12 +25,13 @@ function Header(){
     const [restoreOpen, setRestoreOpen] = useState(false);
     const buttonRowRef = useRef(null);
     const [restoreButtonWidth, setRestoreButtonWidth] = useState(null);
+    const showAddButton = MenuCtx.activeTabId !== "Discovery" || DiscoveryCtx.activeView === "entries";
 
     useLayoutEffect(() => {
         if (buttonRowRef.current) {
             setRestoreButtonWidth(buttonRowRef.current.offsetWidth);
         }
-    }, [MenuCtx.activeTabId, authCtx.authEnabled]);
+    }, [MenuCtx.activeTabId, authCtx.authEnabled, showAddButton]);
 
     const handleRequestOpenProfile = () => {
         ProfCtx.setProfileName("");
@@ -137,10 +138,12 @@ function Header(){
                 <StyledHeaderRight>
                     <div>
                         <div ref={buttonRowRef}>
-                            <Button data-test="sc4snmp:new-item-button" icon={<Plus screenReaderText={null} />} appearance="primary"
-                                    label={addButtonLabel[MenuCtx.activeTabId]}
-                                    onClick={addButtonHandler[MenuCtx.activeTabId]}
-                                    style={{ fontFamily: "Proxima Nova Sbold" }}/>
+                            {showAddButton && (
+                                <Button data-test="sc4snmp:new-item-button" icon={<Plus screenReaderText={null} />} appearance="primary"
+                                        label={addButtonLabel[MenuCtx.activeTabId]}
+                                        onClick={addButtonHandler[MenuCtx.activeTabId]}
+                                        style={{ fontFamily: "Proxima Nova Sbold" }}/>
+                            )}
                             <Button data-test="sc4snmp:apply-changes-button" label="Apply changes" onClick={handleApplyChanges}
                                     style={{ fontFamily: "Proxima Nova Sbold", marginLeft: "8px" }}/>
                             {authCtx.authEnabled && (

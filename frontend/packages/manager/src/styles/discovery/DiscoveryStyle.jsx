@@ -1,5 +1,12 @@
 import styled from 'styled-components';
 import { variables } from '@splunk/themes';
+import { Pagination } from '../inventory/InventoryStyle';
+
+export const ResultsToolbar = styled(Pagination)`
+    flex-wrap: wrap;
+    gap: ${variables.spacingSmall};
+    margin-top: ${variables.spacingSmall};
+`;
 
 export const DeviceRulesTableContainer = styled.div`
     width: fit-content;

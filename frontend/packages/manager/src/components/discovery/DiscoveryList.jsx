@@ -103,7 +103,11 @@ function DiscoveryList() {
                     <Table.Cell><RowActions><Button data-test="sc4snmp:discovery-row-edit" aria-label={`Edit ${row.name}`} icon={<Pencil />} onClick={() => edit(row)} /><Button data-test="sc4snmp:discovery-row-delete" aria-label={`Delete ${row.name}`} icon={<Trash />} onClick={() => askDelete(row)} /></RowActions></Table.Cell>
                 </Table.Row>)}</Table.Body>
         </StyledFramedTable>
-        <DeleteModal deleteName={deleting?.name || ''} handleDelete={remove} />
+        <DeleteModal
+            deleteName={deleting?.name || ''}
+            customWarning="Apply changes removes the schedule. Saved discovery results stay available."
+            handleDelete={remove}
+        />
     </div>;
 }
 
