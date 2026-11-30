@@ -10,8 +10,7 @@ import TrashCanCross from '@splunk/react-icons/TrashCanCross';
 import P from '@splunk/react-ui/Paragraph';
 import { createDOMID } from '@splunk/ui-utils/id';
 import api from '../../api';
-import { StyledRadioField } from '../../styles/discovery/DiscoveryStyle';
-import { StyledControlGroup, StyledModalBody, StyledModalHeader } from '../../styles/inventory/InventoryStyle';
+import { StyledControlGroup, StyledFormSection, StyledModalBody, StyledModalHeader } from '../../styles/inventory/InventoryStyle';
 import { useDiscoveryContext } from '../../store/discovery-contxt';
 import { useDiscoveryValidationContext } from '../../store/discovery-validation-contxt';
 import { useErrorsModalContext } from '../../store/errors-modal-contxt';
@@ -145,7 +144,7 @@ function AddDiscoveryModal() {
                 })}
             </>}
             {input('frequency', 'Frequency (seconds)', ctx.entry.frequency, { inputMode: 'numeric' })}
-            <StyledRadioField>
+            <StyledFormSection>
                 <span id={retentionLabelId}>Delete already discovered</span>
                 <RadioBar
                     labelledBy={retentionLabelId}
@@ -155,7 +154,7 @@ function AddDiscoveryModal() {
                     <RadioBar.Option value="true" label="Yes" />
                     <RadioBar.Option value="false" label="No" />
                 </RadioBar>
-            </StyledRadioField>
+            </StyledFormSection>
             <P>Device rules are evaluated from top to bottom. Devices that match no rule use the default group. Groups can be selected from existing ones or typed in.</P>
             {rules.map((rule, index) => <div key={rule.id || index} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
                 <Text data-test="sc4snmp:discovery:rule-name" aria-label="Rule name" placeholder="Name" value={rule.name} onChange={(e, { value }) => updateRule(index, 'name', value)} />

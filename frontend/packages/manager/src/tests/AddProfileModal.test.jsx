@@ -27,6 +27,10 @@ describe("AddProfileModal", () => {
         renderModal();
         const submitButton = screen.getByDataTest("sc4snmp:form:submit-form-button");
 
+        expect(screen.getByText("Profile name").control).toBe(screen.getByRole("textbox", {name: "Profile name"}));
+        expect(screen.getByText("Profile type").control).toBe(screen.getByDataTest("sc4snmp:form:select-condition"));
+        expect(screen.getByRole("group", {name: "VarBinds"})).toBeInTheDocument();
+
         expect(screen.queryByText("Profile Name is required")).not.toBeInTheDocument();
         expect(screen.queryByText("At least one varBind must be specified.")).not.toBeInTheDocument();
         fireEvent.click(submitButton);

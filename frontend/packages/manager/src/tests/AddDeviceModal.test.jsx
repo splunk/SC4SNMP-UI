@@ -24,8 +24,9 @@ describe("AddDeviceModal", () => {
         renderModal();
 
         const submitButton = screen.getByDataTest("sc4snmp:form:submit-form-button");
-        const addressInput = screen.getByDataTest('sc4snmp:form:ip-input').querySelector("input");
-        const communityInput = screen.getByDataTest('sc4snmp:form:community-input').querySelector("input");
+        const addressInput = screen.getByRole("textbox", {name: "IP address"});
+        const communityInput = screen.getByRole("textbox", {name: "Community"});
+        expect(screen.getByText("IP address").control).toBe(addressInput);
 
 
         fireEvent.change(addressInput, {target: {value: "1.2.3.4"}})

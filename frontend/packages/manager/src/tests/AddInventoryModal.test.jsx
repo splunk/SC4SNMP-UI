@@ -43,8 +43,10 @@ describe("AddInventoryModal", () => {
         const submitButton = screen.getByDataTest("sc4snmp:form:submit-form-button");
         const hostButton = screen.getByDataTest("sc4snmp:form:inventory-type-host");
         const groupButton = screen.getByDataTest("sc4snmp:form:inventory-type-group");
-        const addressInput = screen.getByDataTest('sc4snmp:form:group-ip-input').querySelector("input");
-        const communityInput = screen.getByDataTest('sc4snmp:form:community-input').querySelector("input");
+        const addressInput = screen.getByRole("textbox", {name: "Host"});
+        const communityInput = screen.getByRole("textbox", {name: "Community"});
+        expect(screen.getByRole("radiogroup", {name: "Host/Group"})).toContainElement(hostButton);
+        expect(screen.getByRole("radiogroup", {name: "Smart Profiles enabled"})).toBeInTheDocument();
 
 
         fireEvent.change(addressInput, {target: {value: "1.2.3.4"}})
@@ -66,6 +68,7 @@ describe("AddInventoryModal", () => {
         expect(screen.queryByText("When using SNMP version 1 or 2c, community string must be specified")).not.toBeInTheDocument();
 
         fireEvent.click(groupButton);
+        expect(screen.getByRole("textbox", {name: "Group"})).toBe(addressInput);
         fireEvent.click(submitButton);
         await sleep(10);
 

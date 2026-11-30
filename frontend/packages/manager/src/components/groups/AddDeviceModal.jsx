@@ -142,12 +142,8 @@ function AddDeviceModal(){
                         </ValidationGroup>
                     </StyledControlGroup>
 
-                    <StyledControlGroup
-                    label="SNMP version"
-                    labelFor="customized-select-after"
-                    labelWidth={140}
-                    >
-                        <Select data-test="sc4snmp:form:select-version" defaultValue={GrCtx.version} inputId="customized-select-after" value={GrCtx.version} onChange={handleChangeVersion}>
+                    <StyledControlGroup label="SNMP version" labelWidth={140}>
+                        <Select data-test="sc4snmp:form:select-version" defaultValue={GrCtx.version} value={GrCtx.version} onChange={handleChangeVersion}>
                             <Select.Option data-test="sc4snmp:form:version-from-inventory" label="From inventory" value=""/>
                             <Select.Option data-test="sc4snmp:form:version-1" label="1" value="1"/>
                             <Select.Option data-test="sc4snmp:form:version-2c" label="2c" value="2c"/>
