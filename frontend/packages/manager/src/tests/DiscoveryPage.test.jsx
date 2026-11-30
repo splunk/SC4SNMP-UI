@@ -3,11 +3,14 @@ import {expect, describe, jest, it, beforeEach} from '@jest/globals';
 import api from "../api";
 import {fireEvent, render, screen, within} from './custom_testing_lib/custom-testing-lib'
 import "@testing-library/jest-dom"
+import Manager from "../Manager";
 import DiscoveryPage from "../pages/DiscoveryPage";
 import {ButtonsContextProvider} from "../store/buttons-contx";
 import {DiscoveryContextProvider} from "../store/discovery-contxt";
 import {DiscoveryValidationContextProvider} from "../store/discovery-validation-contxt";
 import {MockErrorsContextProvider} from "./mock_context_providers/MockErrorsContextProvider";
+
+jest.mock("../styles/FontsStyles", () => ({ FontStyles: () => null }));
 
 jest.mock("../api", () => ({
     __esModule: true,
@@ -42,8 +45,9 @@ describe("DiscoveryPage", () => {
     });
 
     const mockStatus = (status, results = () => Promise.resolve({data: []})) => api.get.mockImplementation((url, config) => {
+        if (url === "/auth/status") { return Promise.resolve({data: {authEnabled: false}}); }
         if (url === "/discovery/status") { return status; }
-        if (url === "/discovery/count") { return Promise.resolve({data: 0}); }
+        if (url === "/discovery/count" || url === "/profiles/count") { return Promise.resolve({data: 0}); }
         if (url.startsWith("/discovery/results/")) { return results(url, config); }
         return Promise.resolve({data: []});
     });
@@ -73,7 +77,7 @@ describe("DiscoveryPage", () => {
             port: "161", version: "3", group: "routers", secret: "snmpv3-secret-name",
             community: "", lastSeen,
         };
-        const sightings = [device, {...device, _id: "sighting-2", group: "lab"}];
+        const sightings = [device, {...device, _id: "sighting-2", group: "lab", secret: null, lastSeen: null}];
         mockStatus(Promise.resolve({data: {enabled: false}}), (url, config) => {
             if (url === "/discovery/results/entries") { return Promise.resolve({data: ["retired-lan"]}); }
             if (url === "/discovery/results/count") {
@@ -97,6 +101,9 @@ describe("DiscoveryPage", () => {
         expect(within(table).getByText("routers")).toBeInTheDocument();
         expect(within(table).getByText("lab")).toBeInTheDocument();
         expect(within(table).getAllByTitle(lastSeen)[0]).toHaveAttribute("datetime", lastSeen);
+        const [, labRow] = within(table).getAllByDataTest("sc4snmp:discovery-result-row");
+        const optionalCells = within(labRow).getAllByRole("cell").slice(-3);
+        expect(optionalCells.map((cell) => cell.textContent.trim())).toEqual(["", "", ""]);
 
         fireEvent.click(screen.getByRole("button", {name: "Go to next page"}));
         await screen.findByText("10.0.0.1");
@@ -119,5 +126,21 @@ describe("DiscoveryPage", () => {
         fireEvent.click(screen.getByRole("tab", {name: "Discovered devices"}));
 
         expect(await screen.findByText("No discovered devices are saved yet.")).toBeInTheDocument();
+    });
+
+    it("switches to Discovery entries and opens the add form from Discovered devices", async () => {
+        mockStatus(Promise.resolve({data: {enabled: true}}), (url) => (
+            Promise.resolve({data: url === "/discovery/results/count" ? 0 : []})
+        ));
+        await act(async () => render(<Manager />));
+        await act(async () => fireEvent.click(screen.getByRole("tab", {name: "Discovery"})));
+        const entriesTab = screen.getByRole("tab", {name: "Discovery entries"});
+        await act(async () => fireEvent.click(screen.getByRole("tab", {name: "Discovered devices"})));
+        expect(entriesTab).toHaveAttribute("aria-selected", "false");
+
+        fireEvent.click(screen.getByRole("button", {name: "Add network"}));
+
+        expect(await screen.findByRole("dialog", {name: "Add network"})).toBeInTheDocument();
+        expect(entriesTab).toHaveAttribute("aria-selected", "true");
     });
 });

@@ -142,14 +142,14 @@ function DiscoveredDevicesList({ enabled = null }) {
                                 <Table.Cell>{row.port}</Table.Cell>
                                 <Table.Cell>{row.version}</Table.Cell>
                                 <Table.Cell>{row.group}</Table.Cell>
-                                <Table.Cell>{row.secret || '—'}</Table.Cell>
-                                <Table.Cell>{row.community || '—'}</Table.Cell>
+                                <Table.Cell>{row.secret}</Table.Cell>
+                                <Table.Cell>{row.community}</Table.Cell>
                                 <Table.Cell>
                                     {row.lastSeen ? (
                                         <time dateTime={row.lastSeen} title={row.lastSeen}>
                                             {lastSeenFormat.format(new Date(row.lastSeen))}
                                         </time>
-                                    ) : '—'}
+                                    ) : null}
                                 </Table.Cell>
                             </Table.Row>
                         ))}
