@@ -1,11 +1,27 @@
 import styled from 'styled-components';
-import { variables } from '@splunk/themes';
+import { mixins, variables } from '@splunk/themes';
 import { Pagination } from '../inventory/InventoryStyle';
 
 export const ResultsToolbar = styled(Pagination)`
     flex-wrap: wrap;
     gap: ${variables.spacingSmall};
     margin-top: ${variables.spacingSmall};
+`;
+
+export const StyledRadioField = styled.div`
+    display: flex;
+    flex-direction: column;
+    gap: ${variables.spacingXSmall};
+    width: 100%;
+    max-width: 600px;
+    margin-bottom: 12px;
+
+    & > span {
+        ${mixins.typography('body', { color: 'active' })};
+        display: flex;
+        align-items: center;
+        min-height: 24px;
+    }
 `;
 
 export const DeviceRulesTableContainer = styled.div`

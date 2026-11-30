@@ -2,7 +2,7 @@ import React, { act } from 'react';
 import {expect, describe, jest, it, beforeEach} from '@jest/globals';
 import {fireEvent} from '@testing-library/dom';
 import api from "../api";
-import {render, screen} from './custom_testing_lib/custom-testing-lib'
+import {render, screen, within} from './custom_testing_lib/custom-testing-lib'
 import "@testing-library/jest-dom"
 import AddDiscoveryModal from "../components/discovery/AddDiscoveryModal";
 import {MockDiscoveryContextProvider, discoveryMocks} from "./mock_context_providers/MockDiscoveryContextProvider";
@@ -87,6 +87,24 @@ describe("AddDiscoveryModal", () => {
         expect(url).toBe("/discovery/add");
         expect(payload).toMatchObject({name: "office-lan", networkAddress: "10.0.0.0/24", community: "public"});
         expect(discoveryMocks.makeChange).toHaveBeenCalled();
+    });
+
+    it("uses the visible retention heading to name the radio group", async () => {
+        await act(async () => renderModal());
+        const dialog = screen.getByRole("dialog", {name: "Add network"});
+        const heading = within(dialog).getByText("Delete already discovered");
+        const choices = within(dialog).getByRole("radiogroup", {name: "Delete already discovered"});
+        expect(choices).toHaveAttribute("aria-labelledby", heading.id);
+        const unassociatedLabels = Array.from(dialog.querySelectorAll("label[for]"))
+            .filter((label) => !label.control)
+            .map((label) => label.textContent);
+        expect(unassociatedLabels).toEqual([]);
+
+        fireEvent.click(heading);
+        expect(within(choices).getByRole("radio", {name: "No"})).toBeChecked();
+        const yes = within(choices).getByRole("radio", {name: "Yes"});
+        fireEvent.click(yes);
+        expect(yes).toBeChecked();
     });
 
     it("posts to /discovery/update/<id> on edit and keeps the name read-only", async () => {
