@@ -1,4 +1,5 @@
 from abc import abstractmethod
+import re
 
 
 def camel_case2snake_case(txt):
@@ -317,26 +318,69 @@ class DiscoveryConversion(Conversion):
         "security_engine", "frequency", "delete_already_discovered", "device_rules",
     )
 
+    @staticmethod
+    def _integer(value):
+        if type(value) is int:
+            return value
+        if isinstance(value, str) and re.fullmatch(r"[+-]?[0-9]+", value.strip()):
+            try:
+                return int(value)
+            except ValueError:
+                pass
+        raise ValueError("Port and frequency must be integers.")
+
+    @staticmethod
+    def _text(value, field):
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError(f"{field} must be a string.")
+        return value
+
+    @staticmethod
+    def _delete_value(value):
+        if value is None:
+            return False
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            value = value.strip().lower()
+            if value in ("true", "t", "yes", "y", "1"):
+                return True
+            if value in ("false", "f", "no", "n", "0", ""):
+                return False
+        raise ValueError("Delete already discovered must be true or false.")
+
+    @staticmethod
+    def _rules(rules):
+        if rules is None:
+            return None
+        if not isinstance(rules, list):
+            raise ValueError("Device rules must be a list.")
+        fields = ("name", "patterns", "group")
+        normalized = []
+        for rule in rules:
+            if not isinstance(rule, dict) or any(
+                not isinstance(rule.get(field), str) or not rule[field].strip() for field in fields
+            ):
+                raise ValueError("Each device rule requires a name, pattern, and group.")
+            normalized.append({field: rule[field].strip() for field in fields})
+        return normalized or None
+
     def ui2backend(self, document: dict, **kwargs):
-        delete_value = document.get("deleteAlreadyDiscovered", False)
-        if isinstance(delete_value, str):
-            delete_value = delete_value.strip().lower() in ("true", "t", "yes", "y", "1")
+        if not isinstance(document, dict):
+            raise ValueError("Discovery entry must be a JSON object.")
         return {
-            "name": str(document.get("name", "")).strip(),
-            "network_address": str(document.get("networkAddress", "")).strip(),
-            "version": str(document.get("version") or "2c"),
-            "port": int(document.get("port") or 161),
-            "community": str(document.get("community") or ""),
-            "secret": str(document.get("secret") or ""),
-            "security_engine": str(document.get("securityEngine") or ""),
-            "frequency": int(document.get("frequency") or 86400),
-            "delete_already_discovered": delete_value,
-            "device_rules": [
-                {"name": str(rule.get("name", "")).strip(),
-                 "patterns": str(rule.get("patterns", "")).strip(),
-                 "group": str(rule.get("group", "")).strip()}
-                for rule in document.get("deviceRules", [])
-            ] or None,
+            "name": self._text(document.get("name"), "Name").strip(),
+            "network_address": self._text(document.get("networkAddress"), "Network address").strip(),
+            "version": self._text(document.get("version", "2c"), "SNMP version"),
+            "port": self._integer(document.get("port", 161)),
+            "community": self._text(document.get("community"), "Community"),
+            "secret": self._text(document.get("secret"), "Secret"),
+            "security_engine": self._text(document.get("securityEngine"), "Security engine"),
+            "frequency": self._integer(document.get("frequency", 86400)),
+            "delete_already_discovered": self._delete_value(document.get("deleteAlreadyDiscovered")),
+            "device_rules": self._rules(document.get("deviceRules")),
         }
 
     def backend2ui(self, document: dict, **kwargs):

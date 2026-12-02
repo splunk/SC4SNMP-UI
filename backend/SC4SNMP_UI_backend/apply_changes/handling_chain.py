@@ -4,6 +4,7 @@ from flask import current_app
 from SC4SNMP_UI_backend import mongo_client
 from SC4SNMP_UI_backend.apply_changes.tasks import run_job, get_job_config
 from SC4SNMP_UI_backend.common.change_tracking import get_job_state, set_job_state, mark_applied
+from SC4SNMP_UI_backend.common.discovery_config import consume_discovery_snapshot
 from SC4SNMP_UI_backend.apply_changes.kubernetes_job import create_job
 from kubernetes.client import ApiException
 import datetime
@@ -112,7 +113,9 @@ class SaveConfigToFileHandler(AbstractHandler):
             mongo_to_yaml_conversion = value[1]()
             tmp_file_handling = value[2](tmp_file_path)
 
-            documents = list(mongo_collection.find())
+            documents = request.get("documents_by_section", {}).get(key)
+            if documents is None:
+                documents = list(mongo_collection.find())
             converted = mongo_to_yaml_conversion.convert(documents)
             parsed_values = tmp_file_handling.parse_dict_to_yaml(converted, delete_temp_files)
 
@@ -151,12 +154,14 @@ class CheckJobHandler(AbstractHandler):
         """
         job_type = request["job_type"]
         revision = request.get("revision", 0)
+        snapshot_id = request.get("snapshot_id")
         state = get_job_state(job_type, mongo_config_collection)
         schedule_new_job = True
-        # a scheduled (or retried) job reads mongo when it is created and marks this revision as applied
-        set_job_state(job_type, mongo_config_collection, pending_revision=revision)
-        # get_job_config return job configuration in "job" variable and BatchV1Api from kubernetes client
-        job, batch_v1 = get_job_config(job_type)
+        if job_type == "discovery":
+            job, batch_v1 = get_job_config(job_type, snapshot_id=snapshot_id)
+        else:
+            set_job_state(job_type, mongo_config_collection, pending_revision=revision)
+            job, batch_v1 = get_job_config(job_type)
         if job is None or batch_v1 is None:
             raise ValueError("CheckJobHandler: Job configuration is empty")
         try:
@@ -171,7 +176,10 @@ class CheckJobHandler(AbstractHandler):
             set_job_state(job_type, mongo_config_collection,
                           previous_job_start_time=datetime.datetime.utcnow(),
                           currently_scheduled=False, task_id=None)
-            mark_applied(job_type, revision, mongo_config_collection)
+            if job_type == "discovery":
+                consume_discovery_snapshot(snapshot_id, mongo_client.sc4snmp)
+            else:
+                mark_applied(job_type, revision, mongo_config_collection)
             job_delay = 1
             time_difference = 0
             schedule_new_job = False

@@ -8,13 +8,14 @@ import DiscoveredDevicesList from '../components/discovery/DiscoveredDevicesList
 import { useDiscoveryContext } from '../store/discovery-contxt';
 
 export default function DiscoveryPage() {
-    const [enabled, setEnabled] = useState(null);
+    const [status, setStatus] = useState({});
+    const { enabled = null, scanWarningAddressCount } = status;
     const { activeView, setActiveView } = useDiscoveryContext();
 
     useEffect(() => {
         let active = true;
         api.get('/discovery/status')
-            .then((response) => { if (active) { setEnabled(response.data?.enabled); } })
+            .then((response) => { if (active) { setStatus(response.data || {}); } })
             .catch(() => {});
         return () => { active = false; };
     }, []);
@@ -34,10 +35,10 @@ export default function DiscoveryPage() {
                 )}
                 <Message appearance="fill" type="info" data-test="sc4snmp:discovery:info">
                     Once Discovery is managed in this UI, changes to discovery.autodiscovery in the Helm values or
-                    ConfigMap are ignored (use Restore to load them from the section files). Changes to an existing
-                    entry take effect at its next scheduled run.
+                    ConfigMap are ignored (use Restore to load them from the section files). After Apply updates
+                    an existing entry, its changes take effect at the next scheduled run.
                 </Message>
-                <AddDiscoveryModal />
+                <AddDiscoveryModal scanWarningAddressCount={scanWarningAddressCount} />
                 <DiscoveryList />
             </TabLayout.Panel>
             <TabLayout.Panel label="Discovered devices" panelId="results">

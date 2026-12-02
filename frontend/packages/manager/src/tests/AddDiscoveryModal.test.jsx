@@ -5,9 +5,11 @@ import api from "../api";
 import {render, screen, within} from './custom_testing_lib/custom-testing-lib'
 import "@testing-library/jest-dom"
 import AddDiscoveryModal from "../components/discovery/AddDiscoveryModal";
+import ErrorsModal from "../components/ErrorsModal";
 import {MockDiscoveryContextProvider, discoveryMocks} from "./mock_context_providers/MockDiscoveryContextProvider";
 import {DiscoveryValidationContextProvider} from "../store/discovery-validation-contxt";
 import {MockErrorsContextProvider} from "./mock_context_providers/MockErrorsContextProvider";
+import {useDiscoveryContext} from "../store/discovery-contxt";
 
 jest.mock("../api", () => ({
     __esModule: true,
@@ -23,12 +25,19 @@ jest.mock("../api", () => ({
 const queryTest = (id) => document.querySelector(`[data-test="${id}"]`);
 const sleep = ms => new Promise(r => { setTimeout(r, ms); });
 
-function renderModal(props = {}){
+function ReopenDiscoveryModal() {
+    const {setAddOpen} = useDiscoveryContext();
+    return <button type="button" onClick={() => setAddOpen(true)}>Open discovery form</button>;
+}
+
+function renderModal(props = {}, opener = null){
     return render(
         <MockErrorsContextProvider>
             <MockDiscoveryContextProvider {...props}>
                 <DiscoveryValidationContextProvider>
+                    {opener}
                     <AddDiscoveryModal/>
+                    <ErrorsModal/>
                 </DiscoveryValidationContextProvider>
             </MockDiscoveryContextProvider>
         </MockErrorsContextProvider>
@@ -87,6 +96,61 @@ describe("AddDiscoveryModal", () => {
         expect(url).toBe("/discovery/add");
         expect(payload).toMatchObject({name: "office-lan", networkAddress: "10.0.0.0/24", community: "public"});
         expect(discoveryMocks.makeChange).toHaveBeenCalled();
+    });
+
+    it("validates an empty frequency and saves a whole-second stepper value", async () => {
+        api.post.mockResolvedValue({data: "success"});
+        await act(async () => renderModal({initialEntry: baseEntry()}));
+        expect(input("frequency")).toHaveValue("86400");
+
+        type("frequency", "");
+        fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit"));
+        expect(screen.getByText("Frequency must be at least 21600 seconds.")).toBeInTheDocument();
+        expect(api.post).not.toHaveBeenCalled();
+
+        type("frequency", "21599");
+        fireEvent.click(screen.getByRole("button", {name: "Increment"}));
+        expect(input("frequency")).toHaveValue("21600");
+        await act(async () => { fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit")); });
+        expect(api.post).toHaveBeenCalledWith(
+            "/discovery/add", expect.objectContaining({frequency: "21600"})
+        );
+    });
+
+    it("does not duplicate a save or dismiss a reopened form when an earlier save resolves", async () => {
+        let resolveSave;
+        api.post.mockReturnValue(new Promise((resolve) => { resolveSave = resolve; }));
+        await act(async () => renderModal({initialEntry: baseEntry()}, <ReopenDiscoveryModal />));
+        const submit = () => screen.getByDataTest("sc4snmp:discovery:submit");
+
+        fireEvent.click(submit());
+        expect(submit()).toHaveAttribute("aria-disabled", "true");
+        fireEvent.click(submit());
+        expect(api.post).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByDataTest("sc4snmp:discovery:cancel"));
+        fireEvent.click(await screen.findByRole("button", {name: "Open discovery form"}));
+        type("name", "other-lan");
+        expect(submit()).toHaveAttribute("aria-disabled", "true");
+
+        await act(async () => { resolveSave({data: {message: "Earlier save warning"}}); });
+
+        expect(discoveryMocks.makeChange).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole("dialog", {name: "Add network"})).toBeInTheDocument();
+        expect(input("name")).toHaveValue("other-lan");
+        expect(submit()).not.toHaveAttribute("aria-disabled", "true");
+        expect(screen.queryByText("Earlier save warning")).not.toBeInTheDocument();
+    });
+
+    it("keeps the form and re-enables submit after an active save fails", async () => {
+        api.post.mockRejectedValueOnce(new Error("Network error"));
+        await act(async () => renderModal({initialEntry: baseEntry()}));
+        await act(async () => { fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit")); });
+
+        expect(await screen.findByText("Unable to save Discovery entry.")).toBeInTheDocument();
+        fireEvent.click(screen.getByDataTest("sc4snmp:errors-modal:cancel-button"));
+        expect(input("name")).toHaveValue("office-lan");
+        expect(screen.getByDataTest("sc4snmp:discovery:submit")).not.toHaveAttribute("aria-disabled", "true");
+        expect(discoveryMocks.makeChange).not.toHaveBeenCalled();
     });
 
     it("uses the visible retention heading to name the radio group", async () => {

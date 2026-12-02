@@ -82,11 +82,15 @@ describe("validateDiscovery", () => {
         ]);
     });
 
-    it("detects very large subnets", () => {
+    it("warns if the subnet exceeds the configured scan budget", () => {
         expect(isLargeSubnet("10.0.0.0/8")).toBe(true);
-        expect(isLargeSubnet("10.0.0.0/16")).toBe(false);
+        expect(isLargeSubnet("10.0.0.0/22")).toBe(false);
+        expect(isLargeSubnet("10.0.0.0/22", 1021)).toBe(true);
+        expect(isLargeSubnet("10.0.0.0/22", 1022)).toBe(false);
         expect(isLargeSubnet("2001:db8::/64")).toBe(true);
-        expect(isLargeSubnet("2001:db8::/112")).toBe(false);
+        expect(isLargeSubnet("2001:db8::/118")).toBe(false);
+        expect(isLargeSubnet("2001:db8::/127", 1)).toBe(true);
+        expect(isLargeSubnet("192.0.2.1/32", 1)).toBe(false);
         expect(isLargeSubnet("")).toBe(false);
     });
 

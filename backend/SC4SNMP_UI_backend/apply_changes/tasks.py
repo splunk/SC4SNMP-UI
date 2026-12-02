@@ -9,6 +9,10 @@ from pymongo import MongoClient
 import os
 from celery.utils.log import get_task_logger
 from SC4SNMP_UI_backend.common.change_tracking import get_job_state, set_job_state, mark_applied
+from SC4SNMP_UI_backend.common.discovery_config import (
+    DiscoveryConfigBusy, consume_discovery_snapshot, discovery_config_lock,
+    pending_discovery_snapshot,
+)
 
 MONGO_URI = os.getenv("MONGO_URI")
 JOB_NAMESPACE = os.getenv("JOB_NAMESPACE", "sc4snmp")
@@ -38,7 +42,7 @@ def job_available(job_type):
     return job_type != "discovery" or os.path.exists(DISCOVERY_JOB_CONFIG_PATH)
 
 
-def get_job_config(job_type="inventory"):
+def get_job_config(job_type="inventory", snapshot_id=None):
     """
     :return: job - configuration of the job
              batch_v1 - BatchV1Api object from kubernetes client
@@ -54,12 +58,50 @@ def get_job_config(job_type="inventory"):
         raise ValueError("api version is different from batch/v1")
     config.load_incluster_config()
     batch_v1 = client.BatchV1Api()
-    job = create_job_object(config_file)
+    if job_type == "discovery":
+        if not snapshot_id:
+            raise ValueError("A Discovery Job requires a configuration snapshot.")
+        containers = config_file["spec"]["template"]["spec"]["containers"]
+        environment = containers[0].setdefault("env", [])
+        environment[:] = [item for item in environment if item["name"] != "DISCOVERY_SNAPSHOT_ID"]
+        environment.append({"name": "DISCOVERY_SNAPSHOT_ID", "value": snapshot_id})
+        # Submit the trusted chart manifest intact, including security contexts.
+        job = config_file
+    else:
+        job = create_job_object(config_file)
     return job, batch_v1
+
+
+def _run_discovery_job(database):
+    config_collection = database.config_collection
+    for attempt in range(JOB_CREATION_RETRIES):
+        try:
+            with discovery_config_lock():
+                snapshot_id = pending_discovery_snapshot(database)
+                if snapshot_id is None or not job_available("discovery"):
+                    set_job_state("discovery", config_collection, currently_scheduled=False, task_id=None)
+                    return
+                job, batch_v1 = get_job_config("discovery", snapshot_id=snapshot_id)
+                create_job(batch_v1, job, JOB_NAMESPACE)
+                consume_discovery_snapshot(snapshot_id, database)
+                set_job_state("discovery", config_collection,
+                              previous_job_start_time=datetime.datetime.utcnow(),
+                              currently_scheduled=False, task_id=None)
+                return
+        except (ApiException, DiscoveryConfigBusy):
+            if attempt + 1 < JOB_CREATION_RETRIES:
+                time.sleep(10)
+    celery_logger.info("Discovery Job creation failed after %s attempts.", JOB_CREATION_RETRIES)
+    with discovery_config_lock():
+        set_job_state("discovery", config_collection, currently_scheduled=False, task_id=None)
 
 
 @shared_task()
 def run_job(job_type="inventory"):
+    if job_type == "discovery":
+        with MongoClient(MONGO_URI) as connection:
+            return _run_discovery_job(connection.sc4snmp)
+
     job, batch_v1 = get_job_config(job_type)
     if job is None or batch_v1 is None:
         raise ValueError("Scheduled kubernetes job: Job configuration is empty")

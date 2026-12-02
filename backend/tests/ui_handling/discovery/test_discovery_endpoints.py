@@ -196,6 +196,55 @@ def test_add_entry_validation(client, collections, mark_dirty, changes, message)
     assert not mark_dirty.called
 
 
+@pytest.mark.parametrize("path", ["/discovery/add", f"/discovery/update/{entry_id}"])
+@pytest.mark.parametrize("changes, message", [
+    ({"port": 161.5}, "must be integers"),
+    ({"port": True}, "must be integers"),
+    ({"frequency": 21600.5}, "must be integers"),
+    ({"frequency": 2**63}, "exceeds the supported range"),
+    ({"name": None}, "Name is required"),
+    ({"version": "3", "secret": None}, "secret is required"),
+    ({"community": None}, "community string is required"),
+    ({"deviceRules": {}}, "must be a list"),
+    ({"deviceRules": [None]}, "requires a name, pattern, and group"),
+    ({"deviceRules": [{"name": "r", "patterns": "*", "group": 1}]}, "requires a name, pattern, and group"),
+    ({"deleteAlreadyDiscovered": []}, "must be true or false"),
+])
+def test_mutations_reject_invalid_value_types(client, collections, mark_dirty, path, changes, message):
+    response = client.post(path, json={**valid_payload, **changes})
+
+    assert response.status_code == 400
+    assert message in response.json["message"]
+    collections.insert_one.assert_not_called()
+    collections.update_one.assert_not_called()
+    mark_dirty.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["/discovery/add", f"/discovery/update/{entry_id}"])
+def test_mutations_require_a_json_object(client, collections, path):
+    response = client.post(path, data="null", content_type="application/json")
+
+    assert response.status_code == 400
+    assert response.json["message"] == "Discovery entry must be a JSON object."
+    collections.insert_one.assert_not_called()
+    collections.update_one.assert_not_called()
+
+
+def test_add_entry_normalizes_optional_fields_and_integer_input(client, collections):
+    response = client.post("/discovery/add", json={
+        **valid_payload, "port": 161, "frequency": "21600", "securityEngine": None,
+        "deleteAlreadyDiscovered": "no", "deviceRules": None,
+    })
+
+    assert response.status_code == 200
+    inserted = collections.insert_one.call_args.args[1]
+    assert inserted["port"] == 161 and inserted["frequency"] == 21600
+    assert inserted["security_engine"] == ""
+    assert inserted["delete_already_discovered"] is False
+    assert inserted["device_rules"] is None
+    collections.find.assert_not_called()
+
+
 def test_add_entry_rejects_duplicate_name(client, collections):
     collections.find_one.return_value = stored_document
 
@@ -289,7 +338,7 @@ def test_discovery_status_reflects_job_availability(client, available):
     with mock.patch("SC4SNMP_UI_backend.discovery.routes.job_available", return_value=available) as m_available:
         response = client.get("/discovery/status")
 
-    assert response.json == {"enabled": available}
+    assert response.json["enabled"] is available
     m_available.assert_called_once_with("discovery")
 
 

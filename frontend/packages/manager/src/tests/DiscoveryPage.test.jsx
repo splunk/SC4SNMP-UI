@@ -70,6 +70,21 @@ describe("DiscoveryPage", () => {
         expect(screen.queryByText(bannerText)).not.toBeInTheDocument();
     });
 
+    it("warns before saving a subnet that exceeds the worker's configured budget", async () => {
+        mockStatus(Promise.resolve({data: {enabled: true, scanWarningAddressCount: 2}}));
+        await act(async () => render(<Manager />));
+        await act(async () => fireEvent.click(screen.getByRole("tab", {name: "Discovery"})));
+        fireEvent.click(screen.getByRole("button", {name: "Add network"}));
+        const dialog = await screen.findByRole("dialog", {name: "Add network"});
+        const network = within(dialog).getByPlaceholderText("10.0.0.0/24");
+
+        fireEvent.change(network, {target: {value: "192.0.2.0/30"}});
+        expect(within(dialog).queryByText(/may take longer to scan/)).not.toBeInTheDocument();
+        fireEvent.change(network, {target: {value: "192.0.2.0/29"}});
+        expect(within(dialog).getByText(/may take longer to scan/)).toBeInTheDocument();
+        expect(api.post).not.toHaveBeenCalled();
+    });
+
     it("paginates saved devices and resets the page when filtering by a retained entry", async () => {
         const lastSeen = "2026-11-26T12:30:00+00:00";
         const device = {

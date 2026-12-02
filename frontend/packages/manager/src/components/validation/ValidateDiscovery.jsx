@@ -93,13 +93,19 @@ const validateDiscovery = (entry) => {
     return [valid, errors];
 };
 
-// Non-blocking hint: IPv4 shorter than /16 or IPv6 shorter than /112 means a very large scan.
-export const isLargeSubnet = (networkAddress) => {
-    const [address, bits] = (networkAddress || '').trim().split('/');
-    if (!address || !/^\d+$/.test(bits || '')) {
+// Defaults match the worker's 40-minute limit, 10 probes and 18 seconds per silent host.
+export const isLargeSubnet = (networkAddress, addressBudget = 1200) => {
+    const [address, bits, extra] = (networkAddress || '').trim().split('/');
+    if (extra !== undefined || !/^\d+$/.test(bits || '')) {
         return false;
     }
-    return address.includes(':') ? Number(bits) < 112 : Number(bits) < 16;
+    const ipv4 = isIPv4(address);
+    const hostBits = (ipv4 ? 32 : 128) - Number(bits);
+    if ((!ipv4 && !isIPv6(address)) || hostBits < 0) {
+        return false;
+    }
+    const reserved = hostBits > 1 ? (ipv4 ? 2 : 1) : 0;
+    return (2 ** hostBits) - reserved > addressBudget;
 };
 
 export default validateDiscovery;

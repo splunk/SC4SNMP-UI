@@ -12,13 +12,13 @@ from SC4SNMP_UI_backend import mongo_client
 from SC4SNMP_UI_backend.auth.utils import login_required
 from SC4SNMP_UI_backend.common.backend_ui_conversions import DiscoveryConversion
 from SC4SNMP_UI_backend.common.change_tracking import mark_section_dirty
+from SC4SNMP_UI_backend.common.discovery_config import DiscoveryConfigBusy, discovery_config_lock
 from SC4SNMP_UI_backend.apply_changes.tasks import job_available
 
 discovery_blueprint = Blueprint("discovery_blueprint", __name__)
 mongo_discovery = mongo_client.sc4snmp.discovery_ui
 mongo_discovered_devices = mongo_client[os.getenv("MONGO_DB", "sc4snmp")].discovered_devices
 mongo_groups = mongo_client.sc4snmp.groups_ui
-mongo_config = mongo_client.sc4snmp.config_collection
 discovery_conversion = DiscoveryConversion()
 RESULT_FIELDS = ("key", "subnet", "ip", "port", "version", "group", "secret", "community")
 RESULT_SORT = [("key", 1), ("ip", 1), ("_id", 1)]
@@ -45,58 +45,53 @@ def _object_id(value):
         return None
 
 
-def _validate_entry(payload, updating=False):
-    name = str(payload.get("name", "")).strip()
+def _validate_entry(entry, updating=None):
+    name = entry["name"]
     if not name or name[0].isdigit() or re.search(r"[;\s]", name):
         return "Name is required and cannot start with a digit or contain spaces or semicolons."
-    network_address = str(payload.get("networkAddress", "")).strip()
+    network_address = entry["network_address"]
     try:
         if "/" not in network_address:
             raise ValueError("prefix length is required")
         ipaddress.ip_network(network_address, strict=False)
     except ValueError:
         return "Network address must be a valid IPv4 or IPv6 CIDR."
-    if payload.get("version", "2c") not in ("1", "2c", "3"):
+    version = entry["version"]
+    if version not in ("1", "2c", "3"):
         return "SNMP version must be 1, 2c, or 3."
-    try:
-        port = int(payload.get("port", 161))
-        frequency = int(payload.get("frequency", 86400))
-    except (TypeError, ValueError):
-        return "Port and frequency must be integers."
-    if not 1 <= port <= 65535:
+    if not 1 <= entry["port"] <= 65535:
         return "Port must be between 1 and 65535."
-    if frequency < 21600:
+    if entry["frequency"] < 21600:
         return "Frequency must be at least 21600 seconds."
-    if payload.get("version") == "3" and not str(payload.get("secret", "")).strip():
+    if entry["frequency"] >= 2**63:
+        return "Frequency exceeds the supported range."
+    if version == "3" and not entry["secret"].strip():
         return "A secret is required for SNMP version 3."
-    if payload.get("version", "2c") in ("1", "2c") and not str(payload.get("community", "")).strip():
+    if version in ("1", "2c") and not entry["community"].strip():
         return "A community string is required for SNMP version 1 and 2c."
-    if payload.get("community") and not re.fullmatch(r"[.a-zA-Z0-9_-]+", str(payload["community"])):
+    if entry["community"] and not re.fullmatch(r"[.a-zA-Z0-9_-]+", entry["community"]):
         return "Community contains unsupported characters."
-    if payload.get("secret") and not re.fullmatch(r"[.a-zA-Z0-9_-]+", str(payload["secret"])):
+    if entry["secret"] and not re.fullmatch(r"[.a-zA-Z0-9_-]+", entry["secret"]):
         return "Secret contains unsupported characters."
-    security_engine = str(payload.get("securityEngine", ""))
+    security_engine = entry["security_engine"]
     if security_engine and not re.fullmatch(r"(?:[A-F0-9]{10,64}|[a-f0-9]{10,64})", security_engine):
         return "Security engine must be 10 to 64 hexadecimal characters."
-    rules = payload.get("deviceRules") or []
-    if not isinstance(rules, list):
-        return "Device rules must be a list."
-    if any(not isinstance(rule, dict) or not all(str(rule.get(field, "")).strip() for field in ("name", "patterns", "group")) for rule in rules):
-        return "Each device rule requires a name, pattern, and group."
     duplicate_query = {"name": name}
-    if updating:
+    if updating is not None:
         duplicate_query["_id"] = {"$ne": updating}
     if mongo_discovery.find_one(duplicate_query):
         return f"Discovery entry '{name}' already exists."
     return None
 
 
-def _missing_rule_groups(payload):
+def _missing_rule_groups(entry):
+    groups = {rule["group"] for rule in (entry["device_rules"] or [])}
+    if not groups:
+        return []
     known = set()
     for group in mongo_groups.find({}, {"_id": 0}):
         known.update(key for key in group if key != "_id")
-    return sorted({rule.get("group", "").strip() for rule in (payload.get("deviceRules") or [])
-                   if rule.get("group", "").strip() not in known})
+    return sorted(groups - known)
 
 
 @discovery_blueprint.route("/discovery/count")
@@ -165,17 +160,21 @@ def get_discovered_devices(page_num, per_page):
 @discovery_blueprint.route("/discovery/add", methods=["POST"])
 @login_required
 def add_discovery_entry():
-    payload = request.json or {}
-    error = _validate_entry(payload)
+    try:
+        entry = discovery_conversion.ui2backend(request.get_json(silent=True))
+    except ValueError as error:
+        return jsonify({"message": str(error)}), 400
+    error = _validate_entry(entry)
     if error:
         return jsonify({"message": error}), 400
-    _ensure_unique_name_index()
-    try:
-        mongo_discovery.insert_one(discovery_conversion.ui2backend(payload))
-    except DuplicateKeyError:
-        return jsonify({"message": f"Discovery entry '{str(payload.get('name', '')).strip()}' already exists."}), 400
-    _mark_discovery_dirty()
-    missing = _missing_rule_groups(payload)
+    missing = _missing_rule_groups(entry)
+    with discovery_config_lock():
+        _ensure_unique_name_index()
+        try:
+            mongo_discovery.insert_one(entry)
+        except DuplicateKeyError:
+            return jsonify({"message": f"Discovery entry '{entry['name']}' already exists."}), 400
+        _mark_discovery_dirty()
     if missing:
         return jsonify({"message": f"Entry saved. These rule groups do not currently exist: {', '.join(missing)}."})
     return jsonify("success")
@@ -184,25 +183,27 @@ def add_discovery_entry():
 @discovery_blueprint.route("/discovery/update/<entry_id>", methods=["POST"])
 @login_required
 def update_discovery_entry(entry_id):
-    payload = request.json or {}
     object_id = _object_id(entry_id)
     if object_id is None:
         return jsonify({"message": "Discovery entry was not found."}), 404
-    error = _validate_entry(payload, updating=object_id)
+    try:
+        entry = discovery_conversion.ui2backend(request.get_json(silent=True))
+    except ValueError as error:
+        return jsonify({"message": str(error)}), 400
+    error = _validate_entry(entry, updating=object_id)
     if error:
         return jsonify({"message": error}), 400
     existing = mongo_discovery.find_one({"_id": object_id})
     if not existing:
         return jsonify({"message": "Discovery entry was not found."}), 404
-    if str(payload.get("name", "")).strip() != existing["name"]:
+    if entry["name"] != existing["name"]:
         return jsonify({"message": "Discovery entry names cannot be changed after creation."}), 400
-    result = mongo_discovery.update_one(
-        {"_id": object_id}, {"$set": discovery_conversion.ui2backend(payload)}
-    )
-    if result.matched_count == 0:
-        return jsonify({"message": "Discovery entry was not found."}), 404
-    _mark_discovery_dirty()
-    missing = _missing_rule_groups(payload)
+    missing = _missing_rule_groups(entry)
+    with discovery_config_lock():
+        result = mongo_discovery.update_one({"_id": object_id}, {"$set": entry})
+        if result.matched_count == 0:
+            return jsonify({"message": "Discovery entry was not found."}), 404
+        _mark_discovery_dirty()
     if missing:
         return jsonify({"message": f"Entry saved. These rule groups do not currently exist: {', '.join(missing)}."})
     return jsonify("success")
@@ -214,10 +215,11 @@ def delete_discovery_entry(entry_id):
     object_id = _object_id(entry_id)
     if object_id is None:
         return jsonify({"message": "Discovery entry was not found."}), 404
-    result = mongo_discovery.delete_one({"_id": object_id})
-    if result.deleted_count == 0:
-        return jsonify({"message": "Discovery entry was not found."}), 404
-    _mark_discovery_dirty()
+    with discovery_config_lock():
+        result = mongo_discovery.delete_one({"_id": object_id})
+        if result.deleted_count == 0:
+            return jsonify({"message": "Discovery entry was not found."}), 404
+        _mark_discovery_dirty()
     return jsonify({"message": "Discovery entry was deleted."})
 
 
@@ -225,4 +227,17 @@ def delete_discovery_entry(entry_id):
 @login_required
 def get_discovery_status():
     """Discovery job manifest is rendered by the helm chart only when discovery.enabled is true."""
-    return jsonify({"enabled": job_available("discovery")})
+    task_timeout = max(1, int(os.getenv("DISCOVERY_TASK_TIMEOUT", "2400")) or 2400)
+    concurrency = max(1, int(os.getenv("SUBNET_DISCOVERY_CONCURRENCY", "10")))
+    probe_timeout = max(1, int(os.getenv("UDP_CONNECTION_TIMEOUT", "3")))
+    retries = max(0, int(os.getenv("UDP_CONNECTION_RETRIES", "5")))
+    addresses = int(task_timeout * 0.9 // (probe_timeout * (retries + 1))) * concurrency
+    return jsonify({
+        "enabled": job_available("discovery"),
+        "scanWarningAddressCount": addresses,
+    })
+
+
+@discovery_blueprint.errorhandler(DiscoveryConfigBusy)
+def handle_discovery_busy(error):
+    return jsonify({"message": str(error)}), 409

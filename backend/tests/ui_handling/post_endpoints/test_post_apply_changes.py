@@ -342,8 +342,9 @@ def test_apply_changes_runs_only_the_dirty_job(jobs, job_state, client):
     response = client.post("/apply-changes")
 
     assert response.json == {"message": "Discovery: configuration will be updated in approximately 1 seconds."}
-    jobs.get_job_config.assert_called_once_with("discovery")
-    job_state.mark_applied.assert_called_once_with("discovery", 5, mock.ANY)
+    jobs.get_job_config.assert_called_once_with("discovery", snapshot_id="snapshot-id")
+    job_state.publish_discovery_snapshot.assert_called_once_with("snapshot-id", "generation", 5)
+    job_state.mark_applied.assert_not_called()
 
 
 @pytest.mark.parametrize(("section", "expected_files"), [
@@ -354,15 +355,18 @@ def test_scoped_apply_saves_and_runs_only_the_requested_section(
         section, expected_files, jobs, job_state, client):
     job_state.dirty_sections.return_value = ["inventory", "discovery"]
     job_state.job_available.side_effect = lambda job_type: True
-    job_state.discovery_seeded.return_value = True
     job_state.get_revisions.return_value = {"inventory": (3, 2), "discovery": (5, 4)}
 
     response = client.post("/apply-changes", query_string={"section": section})
 
     assert response.status_code == 200
-    jobs.get_job_config.assert_called_once_with(section)
-    revision = {"inventory": 3, "discovery": 5}[section]
-    job_state.mark_applied.assert_called_once_with(section, revision, mock.ANY)
+    if section == "discovery":
+        jobs.get_job_config.assert_called_once_with(section, snapshot_id="snapshot-id")
+        job_state.consume_discovery_snapshot.assert_called_once_with("snapshot-id", mock.ANY)
+        job_state.mark_applied.assert_not_called()
+    else:
+        jobs.get_job_config.assert_called_once_with(section)
+        job_state.mark_applied.assert_called_once_with(section, 3, mock.ANY)
     assert response.json["message"].startswith(f"{section.capitalize()}:")
     generated_files = {
         filename.removeprefix(TMP_FILE_PREFIX)
@@ -379,7 +383,7 @@ def test_scoped_apply_can_retry_when_only_the_other_section_is_dirty(jobs, job_s
     response = client.post("/apply-changes?section=discovery")
 
     assert response.status_code == 200
-    jobs.get_job_config.assert_called_once_with("discovery")
+    jobs.get_job_config.assert_called_once_with("discovery", snapshot_id="snapshot-id")
 
 
 def test_scoped_discovery_apply_with_no_manifest_does_not_run_inventory(jobs, job_state, client):
@@ -410,7 +414,7 @@ def test_apply_changes_runs_both_jobs_independently(jobs, job_state, client):
 
     assert [c.args[0] for c in jobs.get_job_config.call_args_list] == ["inventory", "discovery"]
     jobs.run_job.apply_async.assert_called_once_with(args=["inventory"], countdown=300, queue="apply_changes")
-    job_state.mark_applied.assert_called_once_with("discovery", 1, mock.ANY)
+    job_state.mark_applied.assert_not_called()
     assert response.json == {"message": "Inventory: configuration will be updated in approximately 300 seconds. "
                                         "Discovery: configuration will be updated in approximately 1 seconds."}
 
@@ -449,7 +453,7 @@ def test_apply_changes_reports_dirty_discovery_when_disabled(jobs, job_state, cl
 
 def test_apply_changes_saves_discovery_section_as_mapping(jobs, job_state, client):
     job_state.job_available.side_effect = lambda job_type: True
-    job_state.discovery_seeded.return_value = True
+    job_state.dirty_sections.return_value = ["discovery"]
     jobs.create_job.return_value = None
 
     client.post("/apply-changes")
@@ -466,16 +470,47 @@ def test_apply_changes_saves_discovery_section_as_mapping(jobs, job_state, clien
 
 
 def test_apply_changes_does_not_write_discovery_before_it_was_seeded(jobs, job_state, client):
+    from SC4SNMP_UI_backend.common.discovery_config import DiscoveryConfigBusy
+
     job_state.job_available.side_effect = lambda job_type: True
-    job_state.discovery_seeded.return_value = False
-    jobs.create_job.return_value = None
+    job_state.discovery_generation.side_effect = DiscoveryConfigBusy("Discovery is initializing.")
 
-    client.post("/apply-changes")
+    response = client.post("/apply-changes?section=discovery")
 
+    assert response.status_code == 409
+    jobs.create_job.assert_not_called()
     yaml = ruamel.yaml.YAML()
     with open(os.path.join(VALUES_TEST_DIRECTORY, "values.yaml")) as file:
         values = yaml.load(file)
     assert "discovery" not in values
+
+
+def test_queued_discovery_uses_the_same_capture_for_snapshot_and_export(jobs, job_state, client):
+    job_state.job_available.side_effect = None
+    job_state.job_available.return_value = True
+    jobs.create_job.side_effect = ApiException(status=409)
+    first = {**discovery_collection[0], "frequency": 43200}
+    later = {
+        **first, "frequency": 21600, "device_rules": first["device_rules"][::-1],
+    }
+
+    with mock.patch.dict(COLLECTION_DOCUMENTS, {"discovery_ui": [first]}):
+        response = client.post("/apply-changes?section=discovery")
+        COLLECTION_DOCUMENTS["discovery_ui"] = [later]
+
+        assert response.status_code == 200
+        job_state.store_discovery_snapshot.assert_called_once_with([first], "generation", 1)
+        job_state.publish_discovery_snapshot.assert_called_once_with("snapshot-id", "generation", 1)
+        jobs.run_job.apply_async.assert_called_once_with(
+            args=["discovery"], countdown=300, queue="apply_changes",
+        )
+        job_state.consume_discovery_snapshot.assert_not_called()
+        backup = os.path.join(VALUES_TEST_DIRECTORY, f"{TMP_FILE_PREFIX}discovery_autodiscovery.yaml")
+        with open(backup, encoding="utf-8") as file:
+            saved = ruamel.yaml.YAML(typ="safe").load(file)["office-lan"]
+
+    assert saved["frequency"] == first["frequency"]
+    assert saved["device_rules"] == first["device_rules"]
 
 
 def test_apply_changes_accepts_post_without_body(jobs, job_state, client):
