@@ -56,9 +56,23 @@ def test_backend2ui_round_trip_keeps_rule_order():
 
 
 def test_backend2ui_handles_documents_seeded_by_the_connector():
-    ui = DiscoveryConversion().backend2ui({"_id": ObjectId("635916b2c8cb7a15f28af40a"), "name": "n",
-                                           "network_address": "10.0.0.0/8", "port": None, "community": None})
+    seed = {
+        "_id": ObjectId("635916b2c8cb7a15f28af40a"), "name": "n",
+        "network_address": "10.0.0.0/8", "port": None, "version": None, "community": None,
+        "frequency": 3600, "delete_already_discovered": None,
+    }
+    ui = DiscoveryConversion().backend2ui(seed)
     assert ui["community"] == "" and ui["deviceRules"] == []
+    assert (ui["version"], ui["port"], ui["frequency"], ui["deleteAlreadyDiscovered"]) == (
+        "2c", "161", "21600", False,
+    )
+
+    exported = DiscoveryToYamlDictConversion().convert([seed])
+    restored = discovery_yaml_to_documents(exported)[0]
+    assert (restored["version"], restored["port"], restored["frequency"]) == ("2c", 161, 21600)
+    assert discovery_yaml_to_documents({"n": {"network_address": "10.0.0.0/8", "frequency": 3600}})[0][
+        "frequency"
+    ] == 21600
 
 
 def test_mongo_to_yaml_mapping_is_keyed_by_name():

@@ -8,6 +8,9 @@ import DiscoveryPage from "../pages/DiscoveryPage";
 import {ButtonsContextProvider} from "../store/buttons-contx";
 import {DiscoveryContextProvider} from "../store/discovery-contxt";
 import {DiscoveryValidationContextProvider} from "../store/discovery-validation-contxt";
+import {GroupContextProvider} from "../store/group-contxt";
+import {InventoryContextProvider} from "../store/inventory-contxt";
+import {MenuHeaderContxtProvider} from "../store/menu-header-contxt";
 import {MockErrorsContextProvider} from "./mock_context_providers/MockErrorsContextProvider";
 
 jest.mock("../styles/FontsStyles", () => ({ FontStyles: () => null }));
@@ -27,11 +30,17 @@ function renderPage(){
     return render(
         <MockErrorsContextProvider>
             <ButtonsContextProvider>
-                <DiscoveryContextProvider>
-                    <DiscoveryValidationContextProvider>
-                        <DiscoveryPage/>
-                    </DiscoveryValidationContextProvider>
-                </DiscoveryContextProvider>
+                <MenuHeaderContxtProvider>
+                    <GroupContextProvider>
+                        <InventoryContextProvider>
+                            <DiscoveryContextProvider>
+                                <DiscoveryValidationContextProvider>
+                                    <DiscoveryPage/>
+                                </DiscoveryValidationContextProvider>
+                            </DiscoveryContextProvider>
+                        </InventoryContextProvider>
+                    </GroupContextProvider>
+                </MenuHeaderContxtProvider>
             </ButtonsContextProvider>
         </MockErrorsContextProvider>
     );
@@ -42,6 +51,7 @@ const bannerText = /Discovery is disabled in Helm values/;
 describe("DiscoveryPage", () => {
     beforeEach(() => {
         api.get.mockReset();
+        api.post.mockReset();
     });
 
     const mockStatus = (status, results = () => Promise.resolve({data: []})) => api.get.mockImplementation((url, config) => {
@@ -64,7 +74,7 @@ describe("DiscoveryPage", () => {
         expect(screen.queryByText(bannerText)).not.toBeInTheDocument();
     });
 
-    it("adds 24 pixels of space above and below the discovery notice", async () => {
+    it("adds 16 pixels of space above and below the discovery notice", async () => {
         mockStatus(Promise.resolve({data: {enabled: true}}));
         await act(async () => renderPage());
 
@@ -130,15 +140,18 @@ describe("DiscoveryPage", () => {
         const optionalCells = within(labRow).getAllByRole("cell").slice(-3);
         expect(optionalCells.map((cell) => cell.textContent.trim())).toEqual(["", "", ""]);
 
+        fireEvent.click(within(labRow).getByRole("checkbox"));
+        expect(screen.getByRole("button", {name: "Add to Inventory"})).not.toHaveAttribute("aria-disabled", "true");
         fireEvent.click(screen.getByRole("button", {name: "Go to next page"}));
         await screen.findByText("10.0.0.1");
-        expect(api.get).toHaveBeenCalledWith("/discovery/results/2/20", {params: {entry: ""}});
+        expect(api.get).toHaveBeenCalledWith("/discovery/results/2/20", {params: {entry: "", hideConfigured: false}});
+        expect(screen.getByRole("button", {name: "Add to Inventory"})).toHaveAttribute("aria-disabled", "true");
 
         fireEvent.click(screen.getByRole("combobox", {name: /Entry.*All/}));
         fireEvent.click(await screen.findByText("retired-lan"));
         expect(await screen.findByText("lab")).toBeInTheDocument();
-        expect(api.get).toHaveBeenCalledWith("/discovery/results/count", {params: {entry: "retired-lan"}});
-        expect(api.get).toHaveBeenCalledWith("/discovery/results/1/20", {params: {entry: "retired-lan"}});
+        expect(api.get).toHaveBeenCalledWith("/discovery/results/count", {params: {entry: "retired-lan", hideConfigured: false}});
+        expect(api.get).toHaveBeenCalledWith("/discovery/results/1/20", {params: {entry: "retired-lan", hideConfigured: false}});
         expect(screen.queryByText("10.0.0.1")).not.toBeInTheDocument();
     });
 
@@ -151,6 +164,133 @@ describe("DiscoveryPage", () => {
         fireEvent.click(screen.getByRole("tab", {name: "Discovered devices"}));
 
         expect(await screen.findByText("No discovered devices are saved yet.")).toBeInTheDocument();
+    });
+
+    it.each(["matchedGroup", "host"])("previews and imports the selected results in %s mode", async (mode) => {
+        const sightings = [
+            {_id: "a", ip: "2001:db8::1", port: "65535", key: "lab", group: "routers", version: "3", matchedGroupActive: true},
+            {_id: "b", ip: "192.0.2.2", port: "161", key: "lab", group: "offline", matchedGroupActive: false},
+            {_id: "c", ip: "192.0.2.3", port: "161", key: "lab", group: "routers", configured: true},
+            {_id: "d", ip: "192.0.2.4", port: "161", key: "lab", group: "routers", matchedGroupActive: true},
+        ];
+        mockStatus(Promise.resolve({data: {enabled: true}}), (url, config) => {
+            if (url === "/discovery/results/entries") { return Promise.resolve({data: ["lab"]}); }
+            const rows = config.params.hideConfigured ? sightings.filter((row) => !row.configured) : sightings;
+            return Promise.resolve({data: url === "/discovery/results/count" ? rows.length : rows});
+        });
+        let finishImport;
+        api.post.mockReturnValue(new Promise((resolve) => { finishImport = resolve; }));
+        await act(async () => render(<Manager />));
+        await act(async () => fireEvent.click(screen.getByRole("tab", {name: "Discovery"})));
+        await act(async () => fireEvent.click(screen.getByRole("tab", {name: "Discovered devices"})));
+        expect(screen.getByText("Configured")).toBeInTheDocument();
+
+        await act(async () => fireEvent.click(screen.getByRole("checkbox", {name: "Hide devices already in Inventory"})));
+        const params = {entry: "", hideConfigured: true};
+        expect(api.get).toHaveBeenCalledWith("/discovery/results/count", {params});
+        expect(api.get).toHaveBeenCalledWith("/discovery/results/1/20", {params});
+        expect(screen.queryByText("192.0.2.3")).not.toBeInTheDocument();
+
+        const table = screen.getByRole("table");
+        fireEvent.click(within(table).getAllByRole("checkbox")[0]);
+        fireEvent.click(screen.getByRole("button", {name: "Add to Inventory"}));
+        const dialog = await screen.findByRole("dialog", {name: "Add discovered devices to Inventory"});
+        const hostRow = within(dialog).getByText("192.0.2.2").closest("tr");
+        expect(within(hostRow).getByText("Individual host")).toBeInTheDocument();
+        expect(within(dialog).getByRole("radio", {name: "Use matched groups where active"})).toBeChecked();
+        expect(within(dialog).getAllByText("Group routers")).toHaveLength(2);
+        expect(within(dialog).getByText("poller.usernameSecrets")).toBeInTheDocument();
+        expect(within(dialog).getByText("poller.ipv6Enabled")).toBeInTheDocument();
+        if (mode === "host") {
+            fireEvent.click(within(dialog).getByRole("radio", {name: "Add as individual hosts"}));
+            expect(within(dialog).getAllByText("Individual host")).toHaveLength(3);
+        }
+
+        const save = within(dialog).getByRole("button", {name: "Add devices"});
+        fireEvent.click(save);
+        expect(save).toHaveAttribute("aria-disabled", "true");
+        fireEvent.click(save);
+        expect(api.post).toHaveBeenCalledTimes(1);
+        expect(api.post).toHaveBeenCalledWith("/discovery/results/add-to-inventory", {
+            targets: [
+                {resultId: "a", destination: mode},
+                {resultId: "b", destination: "host"},
+                {resultId: "d", destination: mode},
+            ],
+            polling: {walkInterval: 1800, maxOidToProcess: "", profiles: [], smartProfiles: false},
+        });
+
+        const addedMessage = mode === "matchedGroup" ? "Added to routers" : "Added as an individual host";
+        await act(async () => finishImport({data: {
+            added: 1, skipped: 1, failed: 1,
+            results: [
+                {resultId: "a", address: "2001:db8::1", port: 65535, status: "added", message: addedMessage},
+                {resultId: "b", address: "192.0.2.2", port: 161, status: "skipped", message: "Already configured"},
+                {resultId: "d", address: null, port: null, status: "failed", message: "Device is no longer available"},
+            ],
+        }}));
+        expect(within(dialog).getByText("1 added, 1 skipped, 1 failed.")).toBeInTheDocument();
+        expect(within(dialog).getByText(addedMessage)).toBeInTheDocument();
+        expect(within(dialog).getByText("Already configured")).toBeInTheDocument();
+        expect(within(dialog).getByText("Device is no longer available")).toBeInTheDocument();
+        expect(within(dialog).getByText("192.0.2.4")).toBeInTheDocument();
+        expect(api.get.mock.calls.filter(([url, config]) => url === "/discovery/results/count" && config.params.hideConfigured)).toHaveLength(2);
+
+        await act(async () => fireEvent.click(within(dialog).getByRole("button", {name: "Go to Inventory"})));
+        expect(screen.getByRole("tab", {name: "Inventory"})).toHaveAttribute("aria-selected", "true");
+        expect(api.post).toHaveBeenCalledTimes(1);
+    });
+
+    it("defaults to hosts when no selected devices have an active group", async () => {
+        const sighting = {_id: "a", ip: "192.0.2.1", port: "161", key: "lab", group: "default_group", version: "2c"};
+        mockStatus(Promise.resolve({data: {enabled: true}}), (url) => {
+            if (url === "/discovery/results/entries") { return Promise.resolve({data: ["lab"]}); }
+            return Promise.resolve({data: url === "/discovery/results/count" ? 1 : [sighting]});
+        });
+        await act(async () => renderPage());
+        await act(async () => fireEvent.click(screen.getByRole("tab", {name: "Discovered devices"})));
+        fireEvent.click(within(screen.getByDataTest("sc4snmp:discovery-result-row")).getByRole("checkbox"));
+        fireEvent.click(screen.getByRole("button", {name: "Add to Inventory"}));
+
+        const dialog = await screen.findByRole("dialog", {name: "Add discovered devices to Inventory"});
+        expect(within(dialog).getByRole("radio", {name: "Add as individual hosts"})).toBeChecked();
+        expect(within(dialog).getByText("Individual host")).toBeInTheDocument();
+        expect(within(dialog).queryByText("poller.usernameSecrets")).not.toBeInTheDocument();
+        expect(within(dialog).queryByText("poller.ipv6Enabled")).not.toBeInTheDocument();
+    });
+
+    it("hides host settings and ignores previous host edits when every device goes to a group", async () => {
+        const sighting = {_id: "a", ip: "192.0.2.1", port: "161", key: "lab", group: "routers", matchedGroupActive: true};
+        mockStatus(Promise.resolve({data: {enabled: true}}), (url) => {
+            if (url === "/discovery/results/entries") { return Promise.resolve({data: ["lab"]}); }
+            return Promise.resolve({data: url === "/discovery/results/count" ? 1 : [sighting]});
+        });
+        api.post.mockResolvedValue({data: {added: 0, skipped: 1, failed: 0, results: []}});
+        await act(async () => renderPage());
+        await act(async () => fireEvent.click(screen.getByRole("tab", {name: "Discovered devices"})));
+        fireEvent.click(within(screen.getByDataTest("sc4snmp:discovery-result-row")).getByRole("checkbox"));
+        fireEvent.click(screen.getByRole("button", {name: "Add to Inventory"}));
+
+        const dialog = within(await screen.findByRole("dialog", {name: "Add discovered devices to Inventory"}));
+        const hostMode = dialog.getByRole("radio", {name: "Add as individual hosts"});
+        const groupMode = dialog.getByRole("radio", {name: "Use matched groups where active"});
+        const submit = dialog.getByRole("button", {name: "Add devices"});
+        expect(dialog.queryByLabelText("Walk Interval (s)")).not.toBeInTheDocument();
+        expect(dialog.getByText("Group members use the group’s polling settings.")).toBeInTheDocument();
+
+        fireEvent.click(hostMode);
+        fireEvent.change(dialog.getByLabelText("Walk Interval (s)"), {target: {value: "17"}});
+        fireEvent.click(submit);
+        expect(dialog.getByText(/Walk Interval number must be an integer/)).toBeInTheDocument();
+        expect(api.post).not.toHaveBeenCalled();
+
+        fireEvent.click(groupMode);
+        expect(dialog.queryByLabelText("Walk Interval (s)")).not.toBeInTheDocument();
+        await act(async () => fireEvent.click(submit));
+        expect(api.post).toHaveBeenCalledWith("/discovery/results/add-to-inventory", {
+            targets: [{resultId: "a", destination: "matchedGroup"}],
+            polling: {walkInterval: 1800, maxOidToProcess: "", profiles: [], smartProfiles: false},
+        });
     });
 
     it("switches to Discovery entries and opens the add form from Discovered devices", async () => {

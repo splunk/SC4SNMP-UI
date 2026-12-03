@@ -12,17 +12,22 @@ class DiscoveryConfigBusy(Exception):
 
 
 @contextmanager
-def discovery_config_lock():
-    """Serialize draft changes, snapshot publication, and dispatch across UI processes."""
+def configuration_lock(key, busy_error):
+    """Serialize UI configuration writes across backend processes."""
     with current_celery_app.connection_for_write() as connection:
         with connection.channel() as channel:
             try:
-                with channel.client.lock(
-                    "sc4snmp:ui:discovery-config", timeout=300, blocking_timeout=15
-                ):
+                with channel.client.lock(key, timeout=300, blocking_timeout=15):
                     yield
             except LockError as error:
-                raise DiscoveryConfigBusy("Discovery configuration is busy. Try again shortly.") from error
+                raise busy_error from error
+
+
+def discovery_config_lock():
+    return configuration_lock(
+        "sc4snmp:ui:discovery-config",
+        DiscoveryConfigBusy("Discovery configuration is busy. Try again shortly."),
+    )
 
 
 def discovery_generation(database=None):

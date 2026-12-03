@@ -2,7 +2,10 @@ from abc import abstractmethod
 import ruamel
 from ruamel.yaml.scalarstring import SingleQuotedScalarString as single_quote
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString as double_quote
-from SC4SNMP_UI_backend.common.backend_ui_conversions import get_group_or_profile_name_from_backend
+from SC4SNMP_UI_backend.common.backend_ui_conversions import (
+    get_group_or_profile_name_from_backend, normalize_discovery_defaults,
+)
+from SC4SNMP_UI_backend.common.yaml_files import dump_yaml_atomically
 from ruamel.yaml.scalarstring import LiteralScalarString as literal_string
 import os
 from flask import current_app
@@ -148,12 +151,13 @@ class DiscoveryToYamlDictConversion(MongoToYamlDictConversion):
     def convert(self, documents: list) -> dict:
         result = {}
         for document in documents:
+            document = normalize_discovery_defaults(document)
             entry = {
                 "network_address": document["network_address"],
-                "version": single_quote(str(document.get("version", "2c"))),
-                "port": int(document.get("port", 161)),
-                "frequency": int(document.get("frequency", 86400)),
-                "delete_already_discovered": bool(document.get("delete_already_discovered", False)),
+                "version": single_quote(str(document["version"])),
+                "port": document["port"],
+                "frequency": document["frequency"],
+                "delete_already_discovered": document["delete_already_discovered"],
             }
             for key in ("community", "secret", "security_engine"):
                 value = document.get(key)
@@ -182,9 +186,7 @@ class TempFileHandling:
         self._file_path = file_path
 
     def _save_temp(self, content):
-        yaml = ruamel.yaml.YAML()
-        with open(self._file_path, "w") as file:
-            yaml.dump(content, file)
+        dump_yaml_atomically(ruamel.yaml.YAML(), self._file_path, content)
 
     def _delete_temp(self):
         if os.path.exists(self._file_path):

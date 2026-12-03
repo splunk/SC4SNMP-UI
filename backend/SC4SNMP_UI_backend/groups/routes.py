@@ -8,6 +8,7 @@ from copy import copy
 from SC4SNMP_UI_backend.common.inventory_utils import HandleNewDevice, get_inventory_type
 from SC4SNMP_UI_backend.common.mongo_utils import run_write
 from SC4SNMP_UI_backend.common.change_tracking import mark_section_dirty
+from SC4SNMP_UI_backend.common.inventory_config import inventory_config_write
 
 groups_blueprint = Blueprint('groups_blueprint', __name__)
 
@@ -65,6 +66,7 @@ def get_groups_list(page_num, groups_per_page):
 
 @groups_blueprint.route('/groups/add', methods=['POST'])
 @login_required
+@inventory_config_write
 def add_group_record():
     group_obj = request.json
     same_name_groups = list(mongo_groups.find({f"{group_obj['groupName']}": {"$exists": True}}))
@@ -85,6 +87,7 @@ def add_group_record():
 
 @groups_blueprint.route('/groups/update/<group_id>', methods=['POST'])
 @login_required
+@inventory_config_write
 def update_group(group_id):
     group_obj = request.json
     same_name_groups = list(mongo_groups.find({f"{group_obj['groupName']}": {"$exists": True}}))
@@ -109,6 +112,7 @@ def update_group(group_id):
 
 @groups_blueprint.route('/groups/delete/<group_id>', methods=['POST'])
 @login_required
+@inventory_config_write
 def delete_group_and_devices(group_id):
     group = list(mongo_groups.find({'_id': ObjectId(group_id)}))[0]
     group_name = get_group_or_profile_name_from_backend(group)
@@ -168,6 +172,7 @@ def get_group_config_from_inventory(group_name):
 
 @groups_blueprint.route('/devices/add', methods=['POST'])
 @login_required
+@inventory_config_write
 def add_device_to_group():
     device_obj = request.json
     group_id = device_obj["groupId"]
@@ -186,6 +191,7 @@ def add_device_to_group():
 
 @groups_blueprint.route('/devices/add/bulk', methods=['POST'])
 @login_required
+@inventory_config_write
 def add_devices_to_group_bulk():
     payload = request.json or {}
     group_id = payload.get("groupId")
@@ -239,6 +245,7 @@ def add_devices_to_group_bulk():
 
 @groups_blueprint.route('/devices/update/<device_id>', methods=['POST'])
 @login_required
+@inventory_config_write
 def update_device_from_group(device_id):
     device_obj = request.json
     group_id = device_id.split("-")[0]
@@ -259,6 +266,7 @@ def update_device_from_group(device_id):
 
 @groups_blueprint.route('/devices/delete/<device_id>', methods=['POST'])
 @login_required
+@inventory_config_write
 def delete_device_from_group_record(device_id: str):
     group_id = device_id.split("-")[0]
     device_id = device_id.split("-")[1]

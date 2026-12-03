@@ -1,6 +1,8 @@
 from contextlib import nullcontext
 
 from flask import Blueprint, jsonify, current_app, request
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
 from SC4SNMP_UI_backend.auth.utils import login_required
 from SC4SNMP_UI_backend.apply_changes.apply_changes import ApplyChanges
 from SC4SNMP_UI_backend.apply_changes.apply_changes import mongo_discovery
@@ -22,9 +24,10 @@ from SC4SNMP_UI_backend.common.file_to_config_utils import (
 from SC4SNMP_UI_backend.common.mongo_utils import run_write
 from SC4SNMP_UI_backend.common.change_tracking import JOB_TYPES, mark_section_dirty
 from SC4SNMP_UI_backend.common.discovery_config import DiscoveryConfigBusy, discovery_config_lock
+from SC4SNMP_UI_backend.common.inventory_config import InventoryConfigBusy, inventory_config_lock
+from SC4SNMP_UI_backend.common.yaml_files import values_files_lock
 import os
 import traceback
-import yaml
 
 apply_changes_blueprint = Blueprint('common_blueprint', __name__)
 JOB_CREATION_RETRIES = int(os.getenv("JOB_CREATION_RETRIES", 10))
@@ -45,18 +48,29 @@ def _section_file_path(section_key):
     return os.path.join(handling_chain.VALUES_DIRECTORY, file_name)
 
 
-def _load_yaml_section(section_key):
-    """
-    Return None for a missing file. Discovery is parsed and validated in full
-    before any collection is written.
-    """
+def _load_section_documents(section_key):
+    """Return None for a missing file or the validated documents for that section."""
     file_path = _section_file_path(section_key)
     if not os.path.exists(file_path):
         return None
-    with open(file_path, "r") as file:
+    with open(file_path, "r", encoding="utf-8") as file:
         if section_key == "discovery":
             return load_discovery_yaml_documents(file)
-        return yaml.safe_load(file)
+        try:
+            section = YAML(typ="safe", pure=True).load(file)
+        except YAMLError:
+            raise ValueError("Section contains invalid YAML or duplicate keys.") from None
+
+    if not isinstance(section, dict):
+        raise ValueError("Section must be a YAML mapping.")
+    if section_key == "groups":
+        return groups_yaml_to_documents(section)
+    if section_key == "profiles":
+        return profiles_yaml_to_documents(section)
+    inventory = section.get("inventory", "" if not section else None)
+    if not isinstance(inventory, str):
+        raise ValueError("The inventory key must contain a CSV string.")
+    return inventory_csv_to_documents(inventory)
 
 
 def _reconcile_inventory(inventory_documents, session=None):
@@ -86,27 +100,23 @@ def _reconcile_inventory(inventory_documents, session=None):
         )
 
 
-def _restore_documents(session, groups_yaml, profiles_yaml, inventory_yaml, discovery_documents):
+def _restore_documents(session, group_documents, profile_documents, inventory_documents, discovery_documents):
     """
     Performs all Mongo writes for a restore, forwarding session (possibly
     None) to every write so common.mongo_utils.run_write can commit them
     atomically when the deployment supports transactions.
     """
-    if groups_yaml is not None:
-        group_documents = groups_yaml_to_documents(groups_yaml)
+    if group_documents is not None:
         mongo_groups.delete_many({}, session=session)
         if group_documents:
             mongo_groups.insert_many(group_documents, session=session)
 
-    if profiles_yaml is not None:
-        profile_documents = profiles_yaml_to_documents(profiles_yaml)
+    if profile_documents is not None:
         mongo_profiles.delete_many({}, session=session)
         if profile_documents:
             mongo_profiles.insert_many(profile_documents, session=session)
 
-    if inventory_yaml is not None:
-        inventory_csv = (inventory_yaml or {}).get("inventory", "")
-        inventory_documents = inventory_csv_to_documents(inventory_csv)
+    if inventory_documents is not None:
         _reconcile_inventory(inventory_documents, session=session)
 
     if discovery_documents is not None:
@@ -152,45 +162,51 @@ def apply_changes():
 @apply_changes_blueprint.route("/load-config", methods=['POST'])
 @login_required
 def load_config():
-    """
-    Restores profiles, groups, inventory and discovery from the on-disk section files
-    (sc4snmp_ui_scheduler_groups.yaml / sc4snmp_ui_scheduler_profiles.yaml /
-    sc4snmp_ui_poller_inventory.yaml / sc4snmp_ui_discovery_autodiscovery.yaml) into their *_ui Mongo collections,
-    then triggers the same Apply Changes flow as /apply-changes so the connector's Jobs pick the restored
-    configuration up (both UI visibility and polling). This is the only inverse (file -> Mongo) path in the
-    backend; everywhere else Mongo is the sole source of truth.
-    """
-    groups_yaml = _load_yaml_section("groups")
-    profiles_yaml = _load_yaml_section("profiles")
-    inventory_yaml = _load_yaml_section("inventory")
-    try:
-        discovery_documents = _load_yaml_section("discovery")
-    except ValueError as error:
-        return jsonify({"message": f"Unable to restore Discovery: {error}"}), 400
+    """Restore section files into the editable Mongo collections for a later Apply."""
+    directory = handling_chain.VALUES_DIRECTORY
+    if not os.path.isdir(directory):
+        return jsonify({"message": "No section files found in the values directory to restore from."}), 400
+    documents = {}
+    with values_files_lock(directory, shared=True):
+        for section in SECTION_FILE_KEYS:
+            try:
+                documents[section] = _load_section_documents(section)
+            except ValueError as error:
+                return jsonify({"message": f"Unable to restore {section.capitalize()}: {error}"}), 400
 
-    if groups_yaml is None and profiles_yaml is None and inventory_yaml is None and discovery_documents is None:
-        result = jsonify({"message": "No section files found in the values directory to restore from."})
-        return result, 400
+    group_documents = documents["groups"]
+    profile_documents = documents["profiles"]
+    inventory_documents = documents["inventory"]
+    discovery_documents = documents["discovery"]
+    inventory_sources = (group_documents, profile_documents, inventory_documents)
+    restored_inventory = any(source is not None for source in inventory_sources)
+    restored_discovery = discovery_documents is not None
+    if not restored_inventory and not restored_discovery:
+        return jsonify({"message": "No section files found in the values directory to restore from."}), 400
 
-    restoring_discovery = discovery_documents is not None
-    with discovery_config_lock() if restoring_discovery else nullcontext():
+    with (
+        discovery_config_lock() if restored_discovery else nullcontext(),
+        inventory_config_lock() if restored_inventory else nullcontext(),
+    ):
         run_write(lambda session: _restore_documents(
-            session, groups_yaml, profiles_yaml, inventory_yaml, discovery_documents,
+            session, group_documents, profile_documents, inventory_documents, discovery_documents,
         ))
-        if groups_yaml is not None or profiles_yaml is not None or inventory_yaml is not None:
+        if restored_inventory:
             mark_section_dirty("inventory")
-        if restoring_discovery:
+        if restored_discovery:
             mark_section_dirty("discovery")
-        changes = ApplyChanges()
-        results, skipped = changes.apply_changes(discovery_locked=restoring_discovery)
-    message = "Configuration was restored from section files. " + _describe_results(results, skipped)
-    result = jsonify({"message": message})
-    return result, 200
+
+    messages = ["Configuration drafts were restored from section files."]
+    if restored_inventory:
+        messages.append("Select Apply changes on Profiles, Groups, or Inventory to activate the restored polling configuration.")
+    if restored_discovery:
+        messages.append("Select Apply changes on Discovery to activate the restored Discovery entries.")
+    return jsonify({"message": " ".join(messages)}), 200
 
 
 @apply_changes_blueprint.errorhandler(Exception)
 def handle_exception(e):
-    if isinstance(e, DiscoveryConfigBusy):
+    if isinstance(e, (DiscoveryConfigBusy, InventoryConfigBusy)):
         return jsonify({"message": str(e)}), 409
     current_app.logger.error(traceback.format_exc())
     if isinstance(e, (EmptyValuesFileException, YamlParserException, JobNotConfiguredException)):

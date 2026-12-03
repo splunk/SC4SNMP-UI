@@ -5,18 +5,20 @@ from copy import copy
 import ruamel
 import datetime
 import os
+import shutil
 from kubernetes.client import ApiException
 from SC4SNMP_UI_backend.apply_changes.handling_chain import TMP_FILE_PREFIX
 import pytest
 from types import SimpleNamespace
 from SC4SNMP_UI_backend.apply_changes.apply_changes import SingletonMeta
+from SC4SNMP_UI_backend.common.inventory_config import InventoryConfigBusy
 
-VALUES_TEST_DIRECTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+VALUES_FIXTURE_DIRECTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                              "../../yamls_for_tests/values_test")
 REFERENCE_FILES_DIRECTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                          "../../yamls_for_tests/reference_files")
 
-def return_generated_and_reference_files():
+def return_generated_and_reference_files(directory):
     reference_files_names = ["poller_inventory.yaml", "scheduler_profiles.yaml", "scheduler_groups.yaml"]
     reference_files = []
     generated_files = []
@@ -29,13 +31,13 @@ def return_generated_and_reference_files():
             data = yaml.load(file)
         reference_files.append(copy(data))
 
-        generated_file_path = os.path.join(VALUES_TEST_DIRECTORY, f"{TMP_FILE_PREFIX}{file_name}")
+        generated_file_path = directory / f"{TMP_FILE_PREFIX}{file_name}"
         with open(generated_file_path, "r") as file:
             data = yaml.load(file)
         generated_files.append(copy(data))
 
     # add values files
-    edited_values_path = os.path.join(VALUES_TEST_DIRECTORY, "values.yaml")
+    edited_values_path = directory / "values.yaml"
     original_values_path = os.path.join(REFERENCE_FILES_DIRECTORY, "values.yaml")
     with open(original_values_path, "r") as file:
         data = yaml.load(file)
@@ -44,23 +46,6 @@ def return_generated_and_reference_files():
         data = yaml.load(file)
     generated_files.append(copy(data))
     return reference_files, generated_files
-
-def delete_generated_files():
-    reference_files_names = ["poller_inventory.yaml", "scheduler_profiles.yaml", "scheduler_groups.yaml"]
-    for file_name in reference_files_names:
-        generated_file_path = os.path.join(VALUES_TEST_DIRECTORY, f"{TMP_FILE_PREFIX}{file_name}")
-        if os.path.exists(generated_file_path):
-            os.remove(generated_file_path)
-
-def reset_generated_values():
-    edited_values_path = os.path.join(VALUES_TEST_DIRECTORY, "values.yaml")
-    original_values_path = os.path.join(VALUES_TEST_DIRECTORY, "values-before-edit.yaml")
-    yaml = ruamel.yaml.YAML()
-    with open(original_values_path, "r") as file:
-        original_data = yaml.load(file)
-    with open(edited_values_path, "w") as file:
-        yaml.dump(original_data, file)
-
 
 @pytest.fixture(autouse=True)
 def reset_singleton():
@@ -213,31 +198,17 @@ def make_job_state(**fields):
     return state
 
 
-values_patches = [
-    mock.patch("SC4SNMP_UI_backend.apply_changes.handling_chain.VALUES_DIRECTORY", VALUES_TEST_DIRECTORY),
-    mock.patch("SC4SNMP_UI_backend.apply_changes.handling_chain.TMP_DIR", VALUES_TEST_DIRECTORY),
-    mock.patch("SC4SNMP_UI_backend.apply_changes.handling_chain.VALUES_FILE", "values.yaml"),
-    mock.patch("SC4SNMP_UI_backend.apply_changes.handling_chain.KEEP_TEMP_FILES", "true"),
-]
-
-
 @pytest.fixture(autouse=True)
-def values_files():
-    """Redirects saving of values.yaml and section files to the test directory and cleans it up afterwards."""
-    for patcher in values_patches:
-        patcher.start()
-    yield
-    for patcher in values_patches:
-        patcher.stop()
-    delete_generated_files()
-    delete_generated_discovery_file()
-    reset_generated_values()
-
-
-def delete_generated_discovery_file():
-    path = os.path.join(VALUES_TEST_DIRECTORY, f"{TMP_FILE_PREFIX}discovery_autodiscovery.yaml")
-    if os.path.exists(path):
-        os.remove(path)
+def values_files(tmp_path, monkeypatch):
+    """Use an isolated values file and section files for each request test."""
+    original = os.path.join(VALUES_FIXTURE_DIRECTORY, "values-before-edit.yaml")
+    shutil.copy(original, tmp_path / "values.yaml")
+    module = "SC4SNMP_UI_backend.apply_changes.handling_chain"
+    monkeypatch.setattr(f"{module}.VALUES_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(f"{module}.TMP_DIR", str(tmp_path))
+    monkeypatch.setattr(f"{module}.VALUES_FILE", "values.yaml")
+    monkeypatch.setattr(f"{module}.KEEP_TEMP_FILES", "true")
+    return tmp_path
 
 
 @pytest.fixture()
@@ -251,7 +222,7 @@ def jobs():
         yield SimpleNamespace(create_job=m_create_job, get_job_config=m_get_job_config, run_job=m_run_job)
 
 
-def test_apply_changes_inventory_only_no_job_in_namespace(jobs, job_state, client):
+def test_apply_changes_inventory_only_no_job_in_namespace(jobs, job_state, client, values_files):
     jobs.create_job.return_value = None
 
     response = client.post("/apply-changes")
@@ -266,7 +237,7 @@ def test_apply_changes_inventory_only_no_job_in_namespace(jobs, job_state, clien
     job_state.set_job_state.assert_any_call("inventory", mock.ANY, pending_revision=2)
     job_state.set_job_state.assert_any_call("inventory", mock.ANY, previous_job_start_time=mock.ANY,
                                             currently_scheduled=False, task_id=None)
-    reference_files, generated_files = return_generated_and_reference_files()
+    reference_files, generated_files = return_generated_and_reference_files(values_files)
     for ref_f, gen_f in zip(reference_files, generated_files):
         assert ref_f == gen_f
 
@@ -352,7 +323,7 @@ def test_apply_changes_runs_only_the_dirty_job(jobs, job_state, client):
     ("inventory", {"scheduler_groups.yaml", "scheduler_profiles.yaml", "poller_inventory.yaml"}),
 ])
 def test_scoped_apply_saves_and_runs_only_the_requested_section(
-        section, expected_files, jobs, job_state, client):
+        section, expected_files, jobs, job_state, client, values_files):
     job_state.dirty_sections.return_value = ["inventory", "discovery"]
     job_state.job_available.side_effect = lambda job_type: True
     job_state.get_revisions.return_value = {"inventory": (3, 2), "discovery": (5, 4)}
@@ -370,7 +341,7 @@ def test_scoped_apply_saves_and_runs_only_the_requested_section(
     assert response.json["message"].startswith(f"{section.capitalize()}:")
     generated_files = {
         filename.removeprefix(TMP_FILE_PREFIX)
-        for filename in os.listdir(VALUES_TEST_DIRECTORY)
+        for filename in os.listdir(values_files)
         if filename.startswith(TMP_FILE_PREFIX)
     }
     assert generated_files == expected_files
@@ -398,6 +369,19 @@ def test_invalid_apply_section_is_rejected(jobs, client):
     response = client.post("/apply-changes?section=unknown")
 
     assert response.status_code == 400
+    jobs.get_job_config.assert_not_called()
+
+
+def test_inventory_apply_does_not_export_during_draft_writes(jobs, job_state, client):
+    job_state.job_available.return_value = True
+    with mock.patch(
+            "SC4SNMP_UI_backend.apply_changes.apply_changes.inventory_config_lock",
+            side_effect=InventoryConfigBusy("Inventory configuration is busy."),
+    ), mock.patch("SC4SNMP_UI_backend.apply_changes.apply_changes.SaveConfigToFileHandler.handle") as export:
+        response = client.post("/apply-changes?section=inventory")
+
+    assert response.status_code == 409
+    export.assert_not_called()
     jobs.get_job_config.assert_not_called()
 
 
@@ -451,7 +435,7 @@ def test_apply_changes_reports_dirty_discovery_when_disabled(jobs, job_state, cl
     assert "Discovery: skipped" in response.json["message"]
 
 
-def test_apply_changes_saves_discovery_section_as_mapping(jobs, job_state, client):
+def test_apply_changes_saves_discovery_section_as_mapping(jobs, job_state, client, values_files):
     job_state.job_available.side_effect = lambda job_type: True
     job_state.dirty_sections.return_value = ["discovery"]
     jobs.create_job.return_value = None
@@ -459,7 +443,7 @@ def test_apply_changes_saves_discovery_section_as_mapping(jobs, job_state, clien
     client.post("/apply-changes")
 
     yaml = ruamel.yaml.YAML()
-    with open(os.path.join(VALUES_TEST_DIRECTORY, "values.yaml")) as file:
+    with open(values_files / "values.yaml") as file:
         values = yaml.load(file)
     autodiscovery = values["discovery"]["autodiscovery"]
     # values.schema.json declares autodiscovery as an object, a literal string would fail the helm upgrade
@@ -469,7 +453,7 @@ def test_apply_changes_saves_discovery_section_as_mapping(jobs, job_state, clien
     assert "_id" not in autodiscovery["office-lan"] and "name" not in autodiscovery["office-lan"]
 
 
-def test_apply_changes_does_not_write_discovery_before_it_was_seeded(jobs, job_state, client):
+def test_apply_changes_does_not_write_discovery_before_it_was_seeded(jobs, job_state, client, values_files):
     from SC4SNMP_UI_backend.common.discovery_config import DiscoveryConfigBusy
 
     job_state.job_available.side_effect = lambda job_type: True
@@ -480,16 +464,17 @@ def test_apply_changes_does_not_write_discovery_before_it_was_seeded(jobs, job_s
     assert response.status_code == 409
     jobs.create_job.assert_not_called()
     yaml = ruamel.yaml.YAML()
-    with open(os.path.join(VALUES_TEST_DIRECTORY, "values.yaml")) as file:
+    with open(values_files / "values.yaml") as file:
         values = yaml.load(file)
     assert "discovery" not in values
 
 
-def test_queued_discovery_uses_the_same_capture_for_snapshot_and_export(jobs, job_state, client):
+def test_queued_discovery_uses_the_same_capture_for_snapshot_and_export(jobs, job_state, client, values_files):
     job_state.job_available.side_effect = None
     job_state.job_available.return_value = True
     jobs.create_job.side_effect = ApiException(status=409)
-    first = {**discovery_collection[0], "frequency": 43200}
+    first = {**discovery_collection[0], "port": None, "frequency": 60, "delete_already_discovered": "false"}
+    normalized = {**first, "port": 161, "frequency": 21600, "delete_already_discovered": False}
     later = {
         **first, "frequency": 21600, "device_rules": first["device_rules"][::-1],
     }
@@ -499,18 +484,20 @@ def test_queued_discovery_uses_the_same_capture_for_snapshot_and_export(jobs, jo
         COLLECTION_DOCUMENTS["discovery_ui"] = [later]
 
         assert response.status_code == 200
-        job_state.store_discovery_snapshot.assert_called_once_with([first], "generation", 1)
+        job_state.store_discovery_snapshot.assert_called_once_with([normalized], "generation", 1)
         job_state.publish_discovery_snapshot.assert_called_once_with("snapshot-id", "generation", 1)
         jobs.run_job.apply_async.assert_called_once_with(
             args=["discovery"], countdown=300, queue="apply_changes",
         )
         job_state.consume_discovery_snapshot.assert_not_called()
-        backup = os.path.join(VALUES_TEST_DIRECTORY, f"{TMP_FILE_PREFIX}discovery_autodiscovery.yaml")
+        backup = values_files / f"{TMP_FILE_PREFIX}discovery_autodiscovery.yaml"
         with open(backup, encoding="utf-8") as file:
             saved = ruamel.yaml.YAML(typ="safe").load(file)["office-lan"]
 
-    assert saved["frequency"] == first["frequency"]
-    assert saved["device_rules"] == first["device_rules"]
+    assert saved["frequency"] == normalized["frequency"]
+    assert saved["port"] == normalized["port"]
+    assert saved["delete_already_discovered"] is False
+    assert saved["device_rules"] == normalized["device_rules"]
 
 
 def test_apply_changes_accepts_post_without_body(jobs, job_state, client):
