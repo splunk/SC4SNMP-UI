@@ -45,7 +45,7 @@ def _object_id(value):
         return None
 
 
-def _validate_entry(entry, updating=None):
+def _validate_entry(entry):
     name = entry["name"]
     if not name or name[0].isdigit() or re.search(r"[;\s]", name):
         return "Name is required and cannot start with a digit or contain spaces or semicolons."
@@ -76,12 +76,11 @@ def _validate_entry(entry, updating=None):
     security_engine = entry["security_engine"]
     if security_engine and not re.fullmatch(r"(?:[A-F0-9]{10,64}|[a-f0-9]{10,64})", security_engine):
         return "Security engine must be 10 to 64 hexadecimal characters."
-    duplicate_query = {"name": name}
-    if updating is not None:
-        duplicate_query["_id"] = {"$ne": updating}
-    if mongo_discovery.find_one(duplicate_query):
-        return f"Discovery entry '{name}' already exists."
     return None
+
+
+def _duplicate_name_response(name):
+    return jsonify({"field": "name", "message": f"Discovery entry '{name}' already exists."}), 400
 
 
 def _missing_rule_groups(entry):
@@ -167,13 +166,15 @@ def add_discovery_entry():
     error = _validate_entry(entry)
     if error:
         return jsonify({"message": error}), 400
+    if mongo_discovery.find_one({"name": entry["name"]}):
+        return _duplicate_name_response(entry["name"])
     missing = _missing_rule_groups(entry)
     with discovery_config_lock():
         _ensure_unique_name_index()
         try:
             mongo_discovery.insert_one(entry)
         except DuplicateKeyError:
-            return jsonify({"message": f"Discovery entry '{entry['name']}' already exists."}), 400
+            return _duplicate_name_response(entry["name"])
         _mark_discovery_dirty()
     if missing:
         return jsonify({"message": f"Entry saved. These rule groups do not currently exist: {', '.join(missing)}."})
@@ -190,9 +191,11 @@ def update_discovery_entry(entry_id):
         entry = discovery_conversion.ui2backend(request.get_json(silent=True))
     except ValueError as error:
         return jsonify({"message": str(error)}), 400
-    error = _validate_entry(entry, updating=object_id)
+    error = _validate_entry(entry)
     if error:
         return jsonify({"message": error}), 400
+    if mongo_discovery.find_one({"name": entry["name"], "_id": {"$ne": object_id}}):
+        return _duplicate_name_response(entry["name"])
     existing = mongo_discovery.find_one({"_id": object_id})
     if not existing:
         return jsonify({"message": "Discovery entry was not found."}), 404

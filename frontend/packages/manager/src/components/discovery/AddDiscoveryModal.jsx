@@ -58,6 +58,9 @@ function AddDiscoveryModal({ scanWarningAddressCount }) {
     useEffect(() => () => { saveRequest.current = null; }, []);
 
     const setField = (field, value) => {
+        if (field === 'name' && saveRequest.current) {
+            saveRequest.current.nameChanged = true;
+        }
         ctx.setEntry((entry) => ({ ...entry, [field]: value }));
         validation.resetErrors(field);
     };
@@ -92,7 +95,7 @@ function AddDiscoveryModal({ scanWarningAddressCount }) {
             return;
         }
         const payload = buildPayload(ctx.entry);
-        const pending = { dismissed: false };
+        const pending = { dismissed: false, nameChanged: false };
         saveRequest.current = pending;
         setSaving(true);
         const request = ctx.isEdit
@@ -108,10 +111,18 @@ function AddDiscoveryModal({ scanWarningAddressCount }) {
             }
             close();
         }).catch((error) => {
-            if (saveRequest.current === pending && !pending.dismissed) {
-                errors.setOpen(true); errors.setErrorType('error');
-                errors.setMessage(error.response?.data?.message || 'Unable to save Discovery entry.');
+            if (saveRequest.current !== pending || pending.dismissed) {
+                return;
             }
+            const { field, message } = error.response?.data || {};
+            if (field === 'name' && message) {
+                if (!pending.nameChanged) {
+                    validation.setErrors('name', [message]);
+                }
+                return;
+            }
+            errors.setOpen(true); errors.setErrorType('error');
+            errors.setMessage(message || 'Unable to save Discovery entry.');
         }).finally(() => {
             if (saveRequest.current === pending) {
                 saveRequest.current = null;

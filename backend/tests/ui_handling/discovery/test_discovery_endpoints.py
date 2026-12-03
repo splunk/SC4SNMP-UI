@@ -251,7 +251,9 @@ def test_add_entry_rejects_duplicate_name(client, collections):
     response = client.post("/discovery/add", json=valid_payload)
 
     assert response.status_code == 400
+    assert response.json["field"] == "name"
     assert "already exists" in response.json["message"]
+    collections.insert_one.assert_not_called()
 
 
 def test_add_entry_duplicate_key_race_returns_400(client, collections, mark_dirty):
@@ -260,6 +262,7 @@ def test_add_entry_duplicate_key_race_returns_400(client, collections, mark_dirt
     response = client.post("/discovery/add", json=valid_payload)
 
     assert response.status_code == 400
+    assert response.json["field"] == "name"
     assert "already exists" in response.json["message"]
     assert not mark_dirty.called
 

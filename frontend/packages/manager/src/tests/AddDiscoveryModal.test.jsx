@@ -98,6 +98,42 @@ describe("AddDiscoveryModal", () => {
         expect(discoveryMocks.makeChange).toHaveBeenCalled();
     });
 
+    it("shows a duplicate name beside the field and lets the user correct it", async () => {
+        const message = "Discovery entry 'office-lan' already exists.";
+        api.post.mockRejectedValueOnce({response: {data: {field: "name", message}}});
+        api.post.mockResolvedValueOnce({data: "success"});
+        await act(async () => renderModal({initialEntry: baseEntry()}));
+        const submit = () => screen.getByDataTest("sc4snmp:discovery:submit");
+
+        await act(async () => fireEvent.click(submit()));
+
+        const nameField = input("name").closest('[data-test="control-group"]');
+        expect(within(nameField).getByText(message)).toBeInTheDocument();
+        expect(queryTest("sc4snmp:errors-modal:cancel-button")).not.toBeInTheDocument();
+        expect(input("networkAddress")).toHaveValue("10.0.0.0/24");
+        expect(discoveryMocks.makeChange).not.toHaveBeenCalled();
+
+        type("name", "other-lan");
+        expect(screen.queryByText(message)).not.toBeInTheDocument();
+        await act(async () => fireEvent.click(submit()));
+        expect(api.post).toHaveBeenLastCalledWith("/discovery/add", expect.objectContaining({name: "other-lan"}));
+        expect(discoveryMocks.makeChange).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores a duplicate error for a name edited while saving", async () => {
+        let rejectSave;
+        api.post.mockReturnValueOnce(new Promise((resolve, reject) => { rejectSave = reject; }));
+        await act(async () => renderModal({initialEntry: baseEntry()}));
+        fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit"));
+        type("name", "other-lan");
+
+        const message = "Discovery entry 'office-lan' already exists.";
+        await act(async () => rejectSave({response: {data: {field: "name", message}}}));
+
+        expect(screen.queryByText(message)).not.toBeInTheDocument();
+        expect(input("name")).toHaveValue("other-lan");
+    });
+
     it("validates an empty frequency and saves a whole-second stepper value", async () => {
         api.post.mockResolvedValue({data: "success"});
         await act(async () => renderModal({initialEntry: baseEntry()}));
