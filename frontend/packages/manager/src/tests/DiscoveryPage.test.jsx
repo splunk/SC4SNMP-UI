@@ -64,6 +64,16 @@ describe("DiscoveryPage", () => {
         expect(screen.queryByText(bannerText)).not.toBeInTheDocument();
     });
 
+    it("adds 24 pixels of space above and below the discovery notice", async () => {
+        mockStatus(Promise.resolve({data: {enabled: true}}));
+        await act(async () => renderPage());
+
+        const notice = screen.getByDataTest("sc4snmp:discovery:info");
+        const {paddingTop, paddingBottom} = window.getComputedStyle(notice.parentElement);
+        expect(paddingTop).toBe("16px");
+        expect(paddingBottom).toBe("16px");
+    });
+
     it("shows no banner when the status request fails", async () => {
         mockStatus(Promise.reject(new Error("boom")));
         await act(async () => renderPage());

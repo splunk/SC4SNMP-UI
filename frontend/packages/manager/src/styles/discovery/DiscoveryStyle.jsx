@@ -2,6 +2,10 @@ import styled from 'styled-components';
 import { variables } from '@splunk/themes';
 import { Pagination } from '../inventory/InventoryStyle';
 
+export const DiscoveryNotice = styled.div`
+    padding: ${variables.spacingLarge} 0;
+`;
+
 export const ResultsToolbar = styled(Pagination)`
     flex-wrap: wrap;
     gap: ${variables.spacingSmall};

@@ -6,6 +6,7 @@ import DiscoveryList from '../components/discovery/DiscoveryList';
 import AddDiscoveryModal from '../components/discovery/AddDiscoveryModal';
 import DiscoveredDevicesList from '../components/discovery/DiscoveredDevicesList';
 import { useDiscoveryContext } from '../store/discovery-contxt';
+import { DiscoveryNotice } from '../styles/discovery/DiscoveryStyle';
 
 export default function DiscoveryPage() {
     const [status, setStatus] = useState({});
@@ -33,11 +34,13 @@ export default function DiscoveryPage() {
                         applied until it is enabled.
                     </Message>
                 )}
-                <Message appearance="fill" type="info" data-test="sc4snmp:discovery:info">
-                    Once Discovery is managed in this UI, changes to discovery.autodiscovery in the Helm values or
-                    ConfigMap are ignored (use Restore to load them from the section files). After Apply updates
-                    an existing entry, its changes take effect at the next scheduled run.
-                </Message>
+                <DiscoveryNotice>
+                    <Message appearance="fill" type="info" data-test="sc4snmp:discovery:info">
+                        Once Discovery is managed in this UI, changes to discovery.autodiscovery in the Helm values or
+                        ConfigMap are ignored (use Restore to load them from the section files). After Apply updates
+                        an existing entry, its changes take effect at the next scheduled run.
+                    </Message>
+                </DiscoveryNotice>
                 <AddDiscoveryModal scanWarningAddressCount={scanWarningAddressCount} />
                 <DiscoveryList />
             </TabLayout.Panel>
