@@ -59,6 +59,7 @@ function Header(){
     };
 
     const handleRequestOpenDiscovery = () => {
+        DiscoveryCtx.setActiveView("entries");
         DiscoveryCtx.resetForm();
         DiscoveryCtx.setIsEdit(false);
         DiscoveryCtx.setAddOpen(true);

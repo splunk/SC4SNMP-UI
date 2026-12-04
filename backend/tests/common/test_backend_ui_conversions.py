@@ -312,6 +312,16 @@ class TestConversions(TestCase):
         self.assertRaises(ValueError, group_device_conversion.backend2ui, device, device_id=3)
         self.assertRaises(ValueError, group_device_conversion.backend2ui, device)
 
+    def test_group_device_backend_to_ui_uses_inheritance_for_legacy_blank_ports(self):
+        group_id = self.backend_group["_id"]
+        for port in (None, "", "  "):
+            with self.subTest(port=port):
+                device = {**self.backend_group["group_1"][0], "port": port}
+                self.assertDictEqual(
+                    group_device_conversion.backend2ui(device, group_id=group_id, device_id=0),
+                    self.ui_group_device_1,
+                )
+
     def test_group_device_ui_to_backend(self):
         device = self.backend_group["group_1"][0]
         self.assertDictEqual(group_device_conversion.ui2backend(self.ui_group_device_1), device)

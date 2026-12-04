@@ -27,6 +27,19 @@ def mark_dirty():
 
 
 @pytest.fixture(autouse=True)
+def discovery_config_lock_backend():
+    from contextlib import nullcontext
+    from unittest import mock
+
+    target = "SC4SNMP_UI_backend.common.discovery_config.current_celery_app"
+    with mock.patch(target) as celery:
+        connection = celery.connection_for_write.return_value.__enter__.return_value
+        channel = connection.channel.return_value.__enter__.return_value
+        channel.client.lock.side_effect = lambda *args, **kwargs: nullcontext()
+        yield
+
+
+@pytest.fixture(autouse=True)
 def job_state():
     """
     Replaces the mongo-backed revisions and per-job state used by the apply flow. By default only the inventory section
@@ -43,7 +56,10 @@ def job_state():
                                     return_value={"inventory": (2, 1), "discovery": (1, 1)}),
         "dirty_sections": mock.patch(f"{apply_mod}.dirty_sections", return_value=["inventory"]),
         "job_available": mock.patch(f"{apply_mod}.job_available", side_effect=lambda job_type: job_type == "inventory"),
-        "discovery_seeded": mock.patch(f"{apply_mod}.discovery_seeded", return_value=False),
+        "discovery_generation": mock.patch(f"{apply_mod}.discovery_generation", return_value="generation"),
+        "store_discovery_snapshot": mock.patch(f"{apply_mod}.store_discovery_snapshot", return_value="snapshot-id"),
+        "publish_discovery_snapshot": mock.patch(f"{apply_mod}.publish_discovery_snapshot"),
+        "consume_discovery_snapshot": mock.patch(f"{chain_mod}.consume_discovery_snapshot"),
         "get_job_state": mock.patch(f"{chain_mod}.get_job_state", return_value={
             "previous_job_start_time": None, "currently_scheduled": False, "task_id": None, "pending_revision": 0}),
         "set_job_state": mock.patch(f"{chain_mod}.set_job_state"),

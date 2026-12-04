@@ -25,7 +25,8 @@ describe("AddGroupModal", () => {
     it("Test wrong group name", async () => {
         renderModal();
         const submitButton = screen.getByDataTest("sc4snmp:form:submit-form-button");
-        const groupNameInput = screen.getByDataTest('sc4snmp:form:group-name-input').querySelector("input");
+        const groupNameInput = screen.getByRole("textbox", {name: "Group Name"});
+        expect(screen.getByText("Group Name").control).toBe(groupNameInput);
 
         fireEvent.change(groupNameInput, {target: {value: "gro?up1"}})
         fireEvent.click(submitButton);

@@ -2,12 +2,14 @@ import React, { act } from 'react';
 import {expect, describe, jest, it, beforeEach} from '@jest/globals';
 import {fireEvent} from '@testing-library/dom';
 import api from "../api";
-import {render, screen} from './custom_testing_lib/custom-testing-lib'
+import {render, screen, within} from './custom_testing_lib/custom-testing-lib'
 import "@testing-library/jest-dom"
 import AddDiscoveryModal from "../components/discovery/AddDiscoveryModal";
+import ErrorsModal from "../components/ErrorsModal";
 import {MockDiscoveryContextProvider, discoveryMocks} from "./mock_context_providers/MockDiscoveryContextProvider";
 import {DiscoveryValidationContextProvider} from "../store/discovery-validation-contxt";
 import {MockErrorsContextProvider} from "./mock_context_providers/MockErrorsContextProvider";
+import {useDiscoveryContext} from "../store/discovery-contxt";
 
 jest.mock("../api", () => ({
     __esModule: true,
@@ -23,12 +25,19 @@ jest.mock("../api", () => ({
 const queryTest = (id) => document.querySelector(`[data-test="${id}"]`);
 const sleep = ms => new Promise(r => { setTimeout(r, ms); });
 
-function renderModal(props = {}){
+function ReopenDiscoveryModal() {
+    const {setAddOpen} = useDiscoveryContext();
+    return <button type="button" onClick={() => setAddOpen(true)}>Open discovery form</button>;
+}
+
+function renderModal(props = {}, opener = null){
     return render(
         <MockErrorsContextProvider>
             <MockDiscoveryContextProvider {...props}>
                 <DiscoveryValidationContextProvider>
+                    {opener}
                     <AddDiscoveryModal/>
+                    <ErrorsModal/>
                 </DiscoveryValidationContextProvider>
             </MockDiscoveryContextProvider>
         </MockErrorsContextProvider>
@@ -76,26 +85,142 @@ describe("AddDiscoveryModal", () => {
         expect(screen.queryByText("Name is required.")).not.toBeInTheDocument();
     });
 
-    it("posts a valid new entry to /discovery/add", async () => {
+    it("posts a valid new entry with its community spaces and a blank port", async () => {
+        const community = " comm pub ";
         api.post.mockResolvedValue({data: "success"});
-        await act(async () => renderModal({initialEntry: baseEntry()}));
+        await act(async () => renderModal({initialEntry: baseEntry({port: "", community})}));
+        expect(input("port")).toHaveAccessibleDescription("Leave blank to use port 161.");
         fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit"));
         await sleep(10);
 
         expect(api.post).toHaveBeenCalledTimes(1);
         const [url, payload] = api.post.mock.calls[0];
         expect(url).toBe("/discovery/add");
-        expect(payload).toMatchObject({name: "office-lan", networkAddress: "10.0.0.0/24", community: "public"});
+        expect(payload).toMatchObject({name: "office-lan", networkAddress: "10.0.0.0/24", community, port: ""});
         expect(discoveryMocks.makeChange).toHaveBeenCalled();
     });
 
-    it("posts to /discovery/update/<id> on edit and keeps the name read-only", async () => {
-        api.post.mockResolvedValue({data: "success"});
-        await act(async () => renderModal({initialEntry: baseEntry(), initialIsEdit: true, initialEntryId: "abc123"}));
-        expect(input("name")).toBeDisabled();
+    it("shows a duplicate name beside the field and lets the user correct it", async () => {
+        const message = "Discovery entry 'office-lan' already exists.";
+        api.post.mockRejectedValueOnce({response: {data: {field: "name", message}}});
+        api.post.mockResolvedValueOnce({data: "success"});
+        await act(async () => renderModal({initialEntry: baseEntry()}));
+        const submit = () => screen.getByDataTest("sc4snmp:discovery:submit");
+
+        await act(async () => fireEvent.click(submit()));
+
+        const nameField = input("name").closest('[data-test="control-group"]');
+        expect(within(nameField).getByText(message)).toBeInTheDocument();
+        expect(queryTest("sc4snmp:errors-modal:cancel-button")).not.toBeInTheDocument();
+        expect(input("networkAddress")).toHaveValue("10.0.0.0/24");
+        expect(discoveryMocks.makeChange).not.toHaveBeenCalled();
+
+        type("name", "other-lan");
+        expect(screen.queryByText(message)).not.toBeInTheDocument();
+        await act(async () => fireEvent.click(submit()));
+        expect(api.post).toHaveBeenLastCalledWith("/discovery/add", expect.objectContaining({name: "other-lan"}));
+        expect(discoveryMocks.makeChange).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores a duplicate error for a name edited while saving", async () => {
+        let rejectSave;
+        api.post.mockReturnValueOnce(new Promise((resolve, reject) => { rejectSave = reject; }));
+        await act(async () => renderModal({initialEntry: baseEntry()}));
         fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit"));
-        await sleep(10);
-        expect(api.post.mock.calls[0][0]).toBe("/discovery/update/abc123");
+        type("name", "other-lan");
+
+        const message = "Discovery entry 'office-lan' already exists.";
+        await act(async () => rejectSave({response: {data: {field: "name", message}}}));
+
+        expect(screen.queryByText(message)).not.toBeInTheDocument();
+        expect(input("name")).toHaveValue("other-lan");
+    });
+
+    it("validates an empty frequency and saves a whole-second stepper value", async () => {
+        api.post.mockResolvedValue({data: "success"});
+        await act(async () => renderModal({initialEntry: baseEntry()}));
+        expect(input("frequency")).toHaveValue("86400");
+
+        type("frequency", "");
+        fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit"));
+        expect(screen.getByText("Frequency must be at least 21600 seconds.")).toBeInTheDocument();
+        expect(api.post).not.toHaveBeenCalled();
+
+        type("frequency", "21599");
+        fireEvent.click(screen.getByRole("button", {name: "Increment"}));
+        expect(input("frequency")).toHaveValue("21600");
+        await act(async () => { fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit")); });
+        expect(api.post).toHaveBeenCalledWith(
+            "/discovery/add", expect.objectContaining({frequency: "21600"})
+        );
+    });
+
+    it("does not duplicate a save or dismiss a reopened form when an earlier save resolves", async () => {
+        let resolveSave;
+        api.post.mockReturnValue(new Promise((resolve) => { resolveSave = resolve; }));
+        await act(async () => renderModal({initialEntry: baseEntry()}, <ReopenDiscoveryModal />));
+        const submit = () => screen.getByDataTest("sc4snmp:discovery:submit");
+
+        fireEvent.click(submit());
+        expect(submit()).toHaveAttribute("aria-disabled", "true");
+        fireEvent.click(submit());
+        expect(api.post).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByDataTest("sc4snmp:discovery:cancel"));
+        fireEvent.click(await screen.findByRole("button", {name: "Open discovery form"}));
+        type("name", "other-lan");
+        expect(submit()).toHaveAttribute("aria-disabled", "true");
+
+        await act(async () => { resolveSave({data: {message: "Earlier save warning"}}); });
+
+        expect(discoveryMocks.makeChange).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole("dialog", {name: "Add network"})).toBeInTheDocument();
+        expect(input("name")).toHaveValue("other-lan");
+        expect(submit()).not.toHaveAttribute("aria-disabled", "true");
+        expect(screen.queryByText("Earlier save warning")).not.toBeInTheDocument();
+    });
+
+    it("keeps the form and re-enables submit after an active save fails", async () => {
+        api.post.mockRejectedValueOnce(new Error("Network error"));
+        await act(async () => renderModal({initialEntry: baseEntry()}));
+        await act(async () => { fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit")); });
+
+        expect(await screen.findByText("Unable to save Discovery entry.")).toBeInTheDocument();
+        fireEvent.click(screen.getByDataTest("sc4snmp:errors-modal:cancel-button"));
+        expect(input("name")).toHaveValue("office-lan");
+        expect(screen.getByDataTest("sc4snmp:discovery:submit")).not.toHaveAttribute("aria-disabled", "true");
+        expect(discoveryMocks.makeChange).not.toHaveBeenCalled();
+    });
+
+    it("uses the visible retention heading to name the radio group", async () => {
+        await act(async () => renderModal());
+        const dialog = screen.getByRole("dialog", {name: "Add network"});
+        const heading = within(dialog).getByText("Delete already discovered");
+        const choices = within(dialog).getByRole("radiogroup", {name: "Delete already discovered"});
+        expect(choices).toHaveAttribute("aria-labelledby", heading.id);
+        const unassociatedLabels = Array.from(dialog.querySelectorAll("label[for]"))
+            .filter((label) => !label.control)
+            .map((label) => label.textContent);
+        expect(unassociatedLabels).toEqual([]);
+
+        fireEvent.click(heading);
+        expect(within(choices).getByRole("radio", {name: "No"})).toBeChecked();
+        const yes = within(choices).getByRole("radio", {name: "Yes"});
+        fireEvent.click(yes);
+        expect(yes).toBeChecked();
+    });
+
+    it("saves a loaded mixed-case security engine on edit and keeps the name read-only", async () => {
+        const securityEngine = "80000009030005300A0b0C";
+        api.post.mockResolvedValue({data: "success"});
+        await act(async () => renderModal({
+            initialEntry: baseEntry({version: "3", community: "", secret: "my-secret", securityEngine}),
+            initialIsEdit: true,
+            initialEntryId: "abc123",
+        }));
+        expect(input("name")).toBeDisabled();
+        expect(input("securityEngine")).toHaveValue(securityEngine);
+        await act(async () => fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit")));
+        expect(api.post).toHaveBeenCalledWith("/discovery/update/abc123", expect.objectContaining({securityEngine}));
     });
 
     it("shows the IPv6 hint only for IPv6 networks and warns about very large subnets", async () => {

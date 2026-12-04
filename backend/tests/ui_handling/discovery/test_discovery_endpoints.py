@@ -1,3 +1,4 @@
+from datetime import datetime
 from unittest import mock
 from unittest.mock import call
 
@@ -72,6 +73,72 @@ def test_get_list_converts_documents_to_ui_format(client, collections):
     cursor.sort.return_value.skip.assert_called_once_with(0)
 
 
+@pytest.mark.parametrize("entry, query", [("", {}), ("retired-lan", {"key": "retired-lan"})])
+def test_results_count_accepts_an_entry_filter(client, collections, entry, query):
+    collections.count_documents.return_value = 3
+
+    response = client.get("/discovery/results/count", query_string={"entry": entry})
+
+    assert response.json == 3
+    collection, count_query = collections.count_documents.call_args.args
+    assert collection.name == "discovered_devices"
+    assert count_query == query
+
+
+def test_results_list_paginates_distinct_sightings_and_serializes_last_seen(client, collections):
+    cursor = mock.MagicMock()
+    document = {
+        "_id": "first-sighting",
+        "key": "retired-lan",
+        "ip": "2001:db8::1",
+        "subnet": "2001:db8::/64",
+        "port": "161",
+        "version": "3",
+        "group": "routers",
+        "secret": "snmpv3-secret-name",
+        "community": "",
+    }
+    last_seen = datetime(2026, 11, 26, 12, 30)
+    cursor.sort.return_value.skip.return_value.limit.return_value = [
+        {**document, "last_seen": last_seen, "scan_id": "internal"},
+        {**document, "_id": "second-sighting", "group": "lab", "last_seen": last_seen},
+    ]
+    collections.find.return_value = cursor
+
+    response = client.get("/discovery/results/2/10", query_string={"entry": "retired-lan"})
+
+    assert response.status_code == 200
+    assert response.cache_control.no_store
+    assert response.json == [
+        {**document, "lastSeen": "2026-11-26T12:30:00+00:00"},
+        {**document, "_id": "second-sighting", "group": "lab", "lastSeen": "2026-11-26T12:30:00+00:00"},
+    ]
+    collection, query, projection = collections.find.call_args.args
+    assert collection.name == "discovered_devices"
+    assert query == {"key": "retired-lan"}
+    assert "scan_id" not in projection
+    cursor.sort.assert_called_once_with([("key", 1), ("ip", 1), ("_id", 1)])
+    cursor.sort.return_value.skip.assert_called_once_with(10)
+    cursor.sort.return_value.skip.return_value.limit.assert_called_once_with(10)
+
+
+@pytest.mark.parametrize("page", ["0/20", "1/0", "1/101"])
+def test_results_list_rejects_invalid_pagination(client, collections, page):
+    assert client.get(f"/discovery/results/{page}").status_code == 400
+    collections.find.assert_not_called()
+
+
+def test_results_entry_options_include_historical_entry_names(client, collections):
+    with mock.patch("pymongo.collection.Collection.distinct", autospec=True, return_value=["retired-lan", "active-lan"]) as distinct:
+        response = client.get("/discovery/results/entries")
+
+    assert response.json == ["active-lan", "retired-lan"]
+    collection, field = distinct.call_args.args
+    assert collection.name == "discovered_devices"
+    assert field == "key"
+    collections.find.assert_not_called()
+
+
 def test_add_entry_success_marks_discovery_dirty(client, collections, mark_dirty):
     response = client.post("/discovery/add", json=valid_payload)
 
@@ -116,7 +183,7 @@ def test_add_entry_no_warning_when_groups_exist(client, collections):
     ({"frequency": "21599"}, "at least 21600"),
     ({"version": "3", "secret": ""}, "secret is required"),
     ({"community": ""}, "community string is required"),
-    ({"community": "bad community"}, "Community contains unsupported"),
+    ({"community": "bad,community"}, "Community contains unsupported"),
     ({"securityEngine": "xyz"}, "10 to 64 hexadecimal"),
     ({"deviceRules": [{"name": "r", "patterns": "", "group": "g"}]}, "requires a name, pattern, and group"),
 ])
@@ -129,13 +196,123 @@ def test_add_entry_validation(client, collections, mark_dirty, changes, message)
     assert not mark_dirty.called
 
 
+@pytest.mark.parametrize("path", ["/discovery/add", f"/discovery/update/{entry_id}"])
+@pytest.mark.parametrize("changes, message", [
+    ({"port": 161.5}, "must be integers"),
+    ({"port": 161.0}, "must be integers"),
+    ({"port": True}, "must be integers"),
+    ({"port": "+161"}, "must be integers"),
+    ({"port": "1e3"}, "must be integers"),
+    ({"port": "161.0"}, "must be integers"),
+    ({"port": "0xA1"}, "must be integers"),
+    ({"port": "1_61"}, "must be integers"),
+    ({"port": 0}, "between 1 and 65535"),
+    ({"port": 65536}, "between 1 and 65535"),
+    ({"frequency": 21600.5}, "must be integers"),
+    ({"frequency": 2**63}, "exceeds the supported range"),
+    ({"name": None}, "Name is required"),
+    ({"version": "3", "secret": None}, "secret is required"),
+    ({"version": "3", "secret": "bad secret"}, "Secret contains unsupported"),
+    ({"community": None}, "community string is required"),
+    ({"version": "1", "community": " \t "}, "community string is required"),
+    ({"community": " \t "}, "community string is required"),
+    ({"community": "monitoring\ncommunity"}, "Community contains unsupported"),
+    ({"version": "3", "secret": "valid-secret", "community": " \t "}, "Community contains unsupported"),
+    ({"deviceRules": {}}, "must be a list"),
+    ({"deviceRules": [None]}, "requires a name, pattern, and group"),
+    ({"deviceRules": [{"name": "r", "patterns": "*", "group": 1}]}, "requires a name, pattern, and group"),
+    ({"deleteAlreadyDiscovered": []}, "must be true or false"),
+])
+def test_mutations_reject_invalid_value_types(client, collections, mark_dirty, path, changes, message):
+    response = client.post(path, json={**valid_payload, **changes})
+
+    assert response.status_code == 400
+    assert message in response.json["message"]
+    collections.insert_one.assert_not_called()
+    collections.update_one.assert_not_called()
+    mark_dirty.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["/discovery/add", f"/discovery/update/{entry_id}"])
+def test_mutations_require_a_json_object(client, collections, path):
+    response = client.post(path, data="null", content_type="application/json")
+
+    assert response.status_code == 400
+    assert response.json["message"] == "Discovery entry must be a JSON object."
+    collections.insert_one.assert_not_called()
+    collections.update_one.assert_not_called()
+
+
+def test_add_entry_normalizes_optional_fields_and_integer_input(client, collections):
+    response = client.post("/discovery/add", json={
+        **valid_payload, "port": 161, "frequency": "21600", "securityEngine": None,
+        "deleteAlreadyDiscovered": "no", "deviceRules": None,
+    })
+
+    assert response.status_code == 200
+    inserted = collections.insert_one.call_args.args[1]
+    assert inserted["port"] == 161 and inserted["frequency"] == 21600
+    assert inserted["security_engine"] == ""
+    assert inserted["delete_already_discovered"] is False
+    assert inserted["device_rules"] is None
+    collections.find.assert_not_called()
+
+
+@pytest.mark.parametrize("editing", [False, True], ids=["add", "edit"])
+@pytest.mark.parametrize("version", ["1", "2c"])
+def test_mutations_preserve_community_whitespace(client, collections, mark_dirty, editing, version):
+    community = " \tmonitoring community  "
+    payload = {**valid_payload, "version": version, "community": community}
+    if editing:
+        collections.find_one.side_effect = [None, stored_document]
+        collections.update_one.return_value.matched_count = 1
+        response = client.post(f"/discovery/update/{entry_id}", json=payload)
+        record = collections.update_one.call_args.args[2]["$set"]
+    else:
+        response = client.post("/discovery/add", json=payload)
+        record = collections.insert_one.call_args.args[1]
+
+    assert response.status_code == 200
+    assert record["community"] == community
+    mark_dirty.assert_called_once_with("discovery")
+
+
+@pytest.mark.parametrize("editing", [False, True], ids=["add", "edit"])
+@pytest.mark.parametrize(("port_field", "expected"), [
+    ({}, 161),
+    ({"port": None}, 161),
+    ({"port": ""}, 161),
+    ({"port": "  "}, 161),
+    ({"port": " 1 "}, 1),
+    ({"port": "65535"}, 65535),
+    ({"port": 65535}, 65535),
+])
+def test_mutations_store_default_or_explicit_port(client, collections, mark_dirty, editing, port_field, expected):
+    payload = {key: value for key, value in valid_payload.items() if key != "port"}
+    payload.update(port_field)
+    if editing:
+        collections.find_one.side_effect = [None, stored_document]
+        collections.update_one.return_value.matched_count = 1
+        response = client.post(f"/discovery/update/{entry_id}", json=payload)
+        record = collections.update_one.call_args.args[2]["$set"]
+    else:
+        response = client.post("/discovery/add", json=payload)
+        record = collections.insert_one.call_args.args[1]
+
+    assert response.status_code == 200
+    assert record["port"] == expected
+    mark_dirty.assert_called_once_with("discovery")
+
+
 def test_add_entry_rejects_duplicate_name(client, collections):
     collections.find_one.return_value = stored_document
 
     response = client.post("/discovery/add", json=valid_payload)
 
     assert response.status_code == 400
+    assert response.json["field"] == "name"
     assert "already exists" in response.json["message"]
+    collections.insert_one.assert_not_called()
 
 
 def test_add_entry_duplicate_key_race_returns_400(client, collections, mark_dirty):
@@ -144,19 +321,25 @@ def test_add_entry_duplicate_key_race_returns_400(client, collections, mark_dirt
     response = client.post("/discovery/add", json=valid_payload)
 
     assert response.status_code == 400
+    assert response.json["field"] == "name"
     assert "already exists" in response.json["message"]
     assert not mark_dirty.called
 
 
-def test_update_entry_success(client, collections, mark_dirty):
+def test_update_entry_preserves_mixed_case_security_engine(client, collections, mark_dirty):
+    security_engine = "80000009030005300A0b0C"
     collections.find_one.side_effect = [None, stored_document]  # duplicate check, existing entry
 
-    response = client.post(f"/discovery/update/{entry_id}", json={**valid_payload, "port": "1161"})
+    response = client.post(f"/discovery/update/{entry_id}", json={
+        **valid_payload, "port": "1161", "version": "3", "community": "", "secret": "test-secret",
+        "securityEngine": security_engine,
+    })
 
     assert response.status_code == 200
     update_call = collections.update_one.call_args
     assert update_call.args[1] == {"_id": ObjectId(entry_id)}
     assert update_call.args[2]["$set"]["port"] == 1161
+    assert update_call.args[2]["$set"]["security_engine"] == security_engine
     mark_dirty.assert_called_once_with("discovery")
 
 
@@ -222,7 +405,7 @@ def test_discovery_status_reflects_job_availability(client, available):
     with mock.patch("SC4SNMP_UI_backend.discovery.routes.job_available", return_value=available) as m_available:
         response = client.get("/discovery/status")
 
-    assert response.json == {"enabled": available}
+    assert response.json["enabled"] is available
     m_available.assert_called_once_with("discovery")
 
 

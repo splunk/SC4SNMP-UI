@@ -1,6 +1,7 @@
 from unittest import mock
 from unittest.mock import call, Mock
 from bson import ObjectId
+import pytest
 
 
 common_id = "635916b2c8cb7a15f28af40a"
@@ -45,6 +46,18 @@ ui_inventory_new_host_name = lambda : {
     "profiles": ["prof1", "prof2", "prof3"],
     "smartProfiles": False
 }
+
+@pytest.mark.parametrize("port", ["", "  ", None])
+def test_add_host_with_blank_port_defaults_to_161(client, port):
+    with mock.patch("pymongo.collection.Collection.find", return_value=[]) as find, \
+            mock.patch("pymongo.collection.Collection.insert_one") as insert:
+        response = client.post("/inventory/add", json={**ui_inventory_new(), "port": port})
+
+    assert response.status_code == 200
+    assert response.json == "success"
+    find.assert_any_call({"address": ui_inventory_new()["address"], "port": 161, "delete": False})
+    insert.assert_called_once_with(backend_inventory_new())
+
 
 backend_inventory_new_host_name  = lambda : {
     "address": "test",
@@ -665,17 +678,18 @@ def test_add_group_success(m_find, m_insert, m_delete, client):
     assert response.json == "success"
 
 
+@pytest.mark.parametrize("port", ["", "  ", None])
 @mock.patch("pymongo.collection.Collection.delete_one")
 @mock.patch("pymongo.collection.Collection.insert_one")
 @mock.patch("pymongo.collection.Collection.find")
-def test_add_group_with_empty_port_defaults_to_161(m_find, m_insert, m_delete, client):
+def test_add_group_with_empty_port_defaults_to_161(m_find, m_insert, m_delete, client, port):
     # A Group-type inventory record can be submitted with no port at all (the UI no
     # longer requires it); the backend should treat it as 161, same as SC4SNMP core does.
     m_insert.return_value = None
     m_delete.return_value = None
 
     new_group_ui_no_port = dict(new_group_ui_inventory())
-    new_group_ui_no_port["port"] = ""
+    new_group_ui_no_port["port"] = port
 
     m_find.side_effect = [
         [],  # call from HandleNewDevice.add_group_to_inventory

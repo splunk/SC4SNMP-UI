@@ -4,7 +4,7 @@ import { createDOMID } from '@splunk/ui-utils/id';
 import Select from "@splunk/react-ui/Select";
 import Text from "@splunk/react-ui/Text";
 import P from "@splunk/react-ui/Paragraph";
-import {StyledControlGroup} from "../../styles/inventory/InventoryStyle";
+import { StyledControlGroup, StyledFormSection } from "../../styles/inventory/InventoryStyle";
 import {useProfileContext} from "../../store/profile-contxt";
 import FieldPatterns from "./FieldPatterns";
 import {validationMessage} from "../../styles/ValidationStyles";
@@ -26,15 +26,14 @@ function Condition(props){
 
     return(
         <div>
-            <StyledControlGroup label="Profile type"
-                labelFor="customized-select-after">
-            <Select data-test="sc4snmp:form:select-condition" value={ProfCtx.condition} onChange={handleChange} filter>
-                <Select.Option data-test="sc4snmp:form:condition-standard" label="standard" value="standard"/>
-                <Select.Option data-test="sc4snmp:form:condition-base" label="base" value="base"/>
-                <Select.Option data-test="sc4snmp:form:condition-smart" label="smart" value="smart"/>
-                <Select.Option data-test="sc4snmp:form:condition-walk" label="walk" value="walk"/>
-                <Select.Option data-test="sc4snmp:form:condition-conditional" label="conditional" value="conditional"/>
-            </Select>
+            <StyledControlGroup label="Profile type">
+                <Select data-test="sc4snmp:form:select-condition" value={ProfCtx.condition} onChange={handleChange} filter>
+                    <Select.Option data-test="sc4snmp:form:condition-standard" label="standard" value="standard"/>
+                    <Select.Option data-test="sc4snmp:form:condition-base" label="base" value="base"/>
+                    <Select.Option data-test="sc4snmp:form:condition-smart" label="smart" value="smart"/>
+                    <Select.Option data-test="sc4snmp:form:condition-walk" label="walk" value="walk"/>
+                    <Select.Option data-test="sc4snmp:form:condition-conditional" label="conditional" value="conditional"/>
+                </Select>
             </StyledControlGroup>
             {
                 ProfCtx.condition === 'smart' ? (
@@ -46,27 +45,29 @@ function Condition(props){
                                     <P key={createDOMID()} style={validationMessage}>{el}</P>) : <P/>)}
                             </ValidationGroup>
                         </StyledControlGroup>
-                        <StyledControlGroup label="Patterns">
+                        <StyledFormSection as="fieldset">
+                            <legend>Patterns</legend>
                             <ValidationGroup>
                                 <FieldPatterns newSubmit={props.newSubmit}/>
                                 {((ValCtx.patternsExistErrors) ?
                                 <P data-test="sc4snmp:patterns-error" key={createDOMID()} style={validationMessage}>{ValCtx.patternsExistErrors}</P>
                                 : null)}
                             </ValidationGroup>
-                        </StyledControlGroup>
+                        </StyledFormSection>
                     </div>) : null
             }
 
             {
                 ProfCtx.condition === 'conditional' ? (
-                    <StyledControlGroup label="Conditions">
+                    <StyledFormSection as="fieldset">
+                        <legend>Conditions</legend>
                         <ValidationGroup>
                             <Conditional newSubmit={props.newSubmit}/>
                             {((ValCtx.conditionalExistErrors) ?
                             <P data-test="sc4snmp:conditional-error" key={createDOMID()} style={validationMessage}>{ValCtx.conditionalExistErrors}</P>
                             : null)}
                         </ValidationGroup>
-                    </StyledControlGroup>
+                    </StyledFormSection>
                 ) : null
             }
         </div>

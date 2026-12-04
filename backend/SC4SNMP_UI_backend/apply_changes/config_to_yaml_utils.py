@@ -167,7 +167,7 @@ class DiscoveryToYamlDictConversion(MongoToYamlDictConversion):
                      "group": single_quote(rule["group"])}
                     for rule in rules
                 ]
-            result[document["name"]] = entry
+            result[single_quote(document["name"])] = entry
         return result
 
 

@@ -11,7 +11,7 @@ import { createDOMID } from '@splunk/ui-utils/id';
 import api from "../../api";
 import validateInventoryAndGroup from "../validation/ValidateInventoryAndGroup";
 import {useInventoryContext} from "../../store/inventory-contxt";
-import { StyledControlGroup, StyledModalBody, StyledModalHeader } from "../../styles/inventory/InventoryStyle";
+import { StyledControlGroup, StyledFormSection, StyledModalBody, StyledModalHeader } from "../../styles/inventory/InventoryStyle";
 import {useInventoryDevicesValidationContxt} from "../../store/inventory-devices-validation-contxt";
 import { validationMessage } from "../../styles/ValidationStyles";
 import ValidationGroup from "../validation/ValidationGroup";
@@ -20,6 +20,8 @@ import {useErrorsModalContext} from "../../store/errors-modal-contxt";
 
 function AddInventoryModal() {
     const [initProfiles, setInitProfiles] = useState([]);
+    const [inventoryTypeLabelId] = useState(() => createDOMID('inventory-type-label'));
+    const [smartProfilesLabelId] = useState(() => createDOMID('smart-profiles-label'));
     const InvCtx = useInventoryContext();
     const ValCtx = useInventoryDevicesValidationContxt();
     const ErrCtx = useErrorsModalContext();
@@ -34,7 +36,8 @@ function AddInventoryModal() {
 
     const handleChangeVersion = useCallback((e, { value: val }) => {
         InvCtx.setVersion(val);
-    }, [InvCtx]);
+        ValCtx.resetErrors('version');
+    }, [InvCtx, ValCtx]);
 
     const handleChangeCommunity = useCallback((e, { value: val }) => {
         InvCtx.setCommunity(val);
@@ -174,12 +177,18 @@ function AddInventoryModal() {
                 <StyledModalBody>
                     {
                         InvCtx.isEdit ? null :
-                            <StyledControlGroup label="Host/Group" labelWidth={140}>
-                                <RadioBar data-test="sc4snmp:form:inventory-type" value={InvCtx.inventoryType} onChange={handleChangeInventoryType}>
+                            <StyledFormSection>
+                                <span id={inventoryTypeLabelId}>Host/Group</span>
+                                <RadioBar
+                                    data-test="sc4snmp:form:inventory-type"
+                                    labelledBy={inventoryTypeLabelId}
+                                    value={InvCtx.inventoryType}
+                                    onChange={handleChangeInventoryType}
+                                >
                                     <RadioBar.Option data-test="sc4snmp:form:inventory-type-host" value="Host" label="Host"/>
                                     <RadioBar.Option data-test="sc4snmp:form:inventory-type-group" value="Group" label="Group"/>
                                 </RadioBar>
-                            </StyledControlGroup>
+                            </StyledFormSection>
                     }
 
                     <StyledControlGroup labelWidth={140} label={((InvCtx.inventoryType === "Host") ? "Host" : "Group")}>
@@ -188,23 +197,20 @@ function AddInventoryModal() {
                             {((ValCtx.addressErrors) ? ValCtx.addressErrors.map((el) => <P data-test="sc4snmp:ip-group-error" key={createDOMID()} style={validationMessage}>{el}</P>) : <P/>)}
                         </ValidationGroup>
                     </StyledControlGroup>
-                    <StyledControlGroup labelWidth={140} label={((InvCtx.inventoryType === "Group") ? "Port (optional)" : "Port")}>
+                    <StyledControlGroup labelWidth={140} label="Port" help="Leave blank to use port 161.">
                         <ValidationGroup>
                             <Text data-test="sc4snmp:form:port-input" value={InvCtx.port} onChange={handleChangePort} error={(!!(ValCtx.portErrors))}/>
                             {((ValCtx.portErrors) ? ValCtx.portErrors.map((el) => <P data-test="sc4snmp:port-error" key={createDOMID()} style={validationMessage}>{el}</P>) : <P/>)}
                         </ValidationGroup>
                     </StyledControlGroup>
 
-                    <StyledControlGroup
-                    label="SNMP version"
-                    labelFor="customized-select-after"
-                    labelWidth={140}
-                    >
-                        <Select data-test="sc4snmp:form:select-version" defaultValue={InvCtx.version} inputId="customized-select-after" value={InvCtx.version} onChange={handleChangeVersion}>
+                    <StyledControlGroup label="SNMP version" labelWidth={140}>
+                        <Select data-test="sc4snmp:form:select-version" defaultValue={InvCtx.version} value={InvCtx.version} onChange={handleChangeVersion}>
                             <Select.Option data-test="sc4snmp:form:version-1" label="1" value="1"/>
                             <Select.Option data-test="sc4snmp:form:version-2c" label="2c" value="2c"/>
                             <Select.Option data-test="sc4snmp:form:version-3" label="3" value="3"/>
                         </Select>
+                        {ValCtx.versionErrors?.map((message) => <P key={message} style={validationMessage}>{message}</P>)}
                     </StyledControlGroup>
 
                     <StyledControlGroup label="Community" labelWidth={140}>
@@ -251,12 +257,18 @@ function AddInventoryModal() {
                         </ValidationGroup>
                     </StyledControlGroup>
 
-                    <StyledControlGroup label="Smart Profiles enabled" labelWidth={140}>
-                        <RadioBar data-test="sc4snmp:form:smart-profiles" value={InvCtx.smartProfiles} onChange={handleChangeSmartProfiles}>
+                    <StyledFormSection>
+                        <span id={smartProfilesLabelId}>Smart Profiles enabled</span>
+                        <RadioBar
+                            data-test="sc4snmp:form:smart-profiles"
+                            labelledBy={smartProfilesLabelId}
+                            value={InvCtx.smartProfiles}
+                            onChange={handleChangeSmartProfiles}
+                        >
                             <RadioBar.Option data-test="sc4snmp:form:smart-profile-true" value label="true"/>
                             <RadioBar.Option data-test="sc4snmp:form:smart-profile-false" value={false} label="false"/>
                         </RadioBar>
-                    </StyledControlGroup>
+                    </StyledFormSection>
 
                 </StyledModalBody>
                 <Modal.Footer>
