@@ -67,9 +67,11 @@ def _validate_entry(entry):
         return "Frequency exceeds the supported range."
     if version == "3" and not entry["secret"].strip():
         return "A secret is required for SNMP version 3."
-    if version in ("1", "2c") and not entry["community"].strip():
+    community = entry["community"]
+    community_blank = not community.strip()
+    if version in ("1", "2c") and community_blank:
         return "A community string is required for SNMP version 1 and 2c."
-    if entry["community"] and not re.fullmatch(r"[.a-zA-Z0-9_-]+", entry["community"]):
+    if community and (community_blank or not re.fullmatch(r"[.a-zA-Z0-9_ \t-]+", community)):
         return "Community contains unsupported characters."
     if entry["secret"] and not re.fullmatch(r"[.a-zA-Z0-9_-]+", entry["secret"]):
         return "Secret contains unsupported characters."

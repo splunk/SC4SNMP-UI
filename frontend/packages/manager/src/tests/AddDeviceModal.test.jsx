@@ -28,7 +28,8 @@ function renderModal(){
 describe("AddDeviceModal", () => {
     beforeEach(() => api.post.mockReset());
 
-    it("Test invalid address and no community string",() => {
+    it("validates address and community while preserving spaces in valid communities", async () => {
+        api.post.mockResolvedValue({data: "success"});
         renderModal();
 
         const submitButton = screen.getByDataTest("sc4snmp:form:submit-form-button");
@@ -48,8 +49,8 @@ describe("AddDeviceModal", () => {
 
         fireEvent.change(communityInput, {target: {value: " "}});
         fireEvent.click(submitButton);
-        expect(screen.getByText("Community contains unsupported characters.")).toBeInTheDocument();
-        expect(screen.queryByText("Community is required for SNMP v1 and v2c.")).not.toBeInTheDocument();
+        expect(screen.getByText("Community is required for SNMP v1 and v2c.")).toBeInTheDocument();
+        expect(screen.queryByText("Community contains unsupported characters.")).not.toBeInTheDocument();
 
 
         fireEvent.change(addressInput, {target: {value: "1.2. 3.4"}})
@@ -58,6 +59,13 @@ describe("AddDeviceModal", () => {
         expect(screen.queryByText("Address or host name can consist only of upper and lower english letters, " +
             "\" + \"numbers and three special characters: '-', '.' and '_'. No spaces are allowed.")).toBeInTheDocument();
         expect(screen.queryByText("Community contains unsupported characters.")).not.toBeInTheDocument();
+        expect(api.post).not.toHaveBeenCalled();
+
+        const community = "  comm pub ";
+        fireEvent.change(addressInput, {target: {value: "1.2.3.4"}});
+        fireEvent.change(communityInput, {target: {value: community}});
+        await act(async () => fireEvent.click(submitButton));
+        expect(api.post).toHaveBeenCalledWith("/devices/add", expect.objectContaining({community}));
     })
 
     it("Test no IPv4 and walk interval below 1800", () => {

@@ -58,7 +58,7 @@ describe("BulkAddDeviceModal", () => {
         const submitButton = screen.getByDataTest("sc4snmp:bulk:submit-button");
 
         fireEvent.change(addressInput, {target: {value: "1.2. 3.4"}})
-        fireEvent.change(communityInput, {target: {value: " "}})
+        fireEvent.change(communityInput, {target: {value: "comm,pub"}})
         fireEvent.change(portInput, {target: {value: "1e3"}})
         await act(async () => {
             fireEvent.click(submitButton);
@@ -87,10 +87,12 @@ describe("BulkAddDeviceModal", () => {
         fireEvent.click(screen.getByDataTest("sc4snmp:bulk:add-row").querySelector('[data-test="add-row"]'));
 
         const addressInputs = screen.getAllByDataTest("sc4snmp:bulk:address-input").map((el) => el.querySelector("input"));
+        const communityInput = screen.getAllByDataTest("sc4snmp:bulk:community-input")[0].querySelector("input");
         const secretInputs = screen.getAllByDataTest("sc4snmp:bulk:secret-input").map((el) => el.querySelector("input"));
         const portInputs = screen.getAllByDataTest("sc4snmp:bulk:port-input").map((el) => el.querySelector("input"));
 
         fireEvent.change(addressInputs[0], {target: {value: "2.2.2.2"}})
+        fireEvent.change(communityInput, {target: {value: "  comm pub "}})
         fireEvent.change(secretInputs[0], {target: {value: "snmpv3"}})
         fireEvent.change(addressInputs[1], {target: {value: "5.5.5.5"}})
         fireEvent.change(secretInputs[1], {target: {value: "snmpv3"}})
@@ -104,7 +106,7 @@ describe("BulkAddDeviceModal", () => {
 
         expect(api.post).toHaveBeenCalledWith("/devices/add/bulk", expect.objectContaining({
             devices: [
-                expect.objectContaining({address: "2.2.2.2", port: "", version: ""}),
+                expect.objectContaining({address: "2.2.2.2", port: "", version: "", community: "  comm pub "}),
                 expect.objectContaining({address: "5.5.5.5", port: "65535", version: ""}),
             ],
         }));

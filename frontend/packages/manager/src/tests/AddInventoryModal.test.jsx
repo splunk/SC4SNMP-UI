@@ -63,12 +63,14 @@ describe("AddInventoryModal", () => {
             "\" + \"numbers and three special characters: '-', '.' and '_'. No spaces are allowed.")).not.toBeInTheDocument();
         expect(screen.getByText("Community is required for SNMP v1 and v2c.")).toBeInTheDocument();
 
-        [" ", "public string"].forEach((community) => {
-            fireEvent.change(communityInput, {target: {value: community}});
-            fireEvent.click(submitButton);
-            expect(screen.getByText("Community contains unsupported characters.")).toBeInTheDocument();
-            expect(screen.queryByText("Community is required for SNMP v1 and v2c.")).not.toBeInTheDocument();
-        });
+        fireEvent.change(communityInput, {target: {value: " "}});
+        fireEvent.click(submitButton);
+        expect(screen.getByText("Community is required for SNMP v1 and v2c.")).toBeInTheDocument();
+        expect(screen.queryByText("Community contains unsupported characters.")).not.toBeInTheDocument();
+
+        fireEvent.change(communityInput, {target: {value: "comm,pub"}});
+        fireEvent.click(submitButton);
+        expect(screen.getByText("Community contains unsupported characters.")).toBeInTheDocument();
         expect(api.post).not.toHaveBeenCalled();
 
 
@@ -164,11 +166,12 @@ describe("AddInventoryModal", () => {
 
         fireEvent.click(screen.getByRole("radio", {name: inventoryType}));
         fireEvent.change(screen.getByRole("textbox", {name: inventoryType}), {target: {value: address}});
-        fireEvent.change(screen.getByRole("textbox", {name: "Community"}), {target: {value: "public"}});
+        const community = "  comm pub ";
+        fireEvent.change(screen.getByRole("textbox", {name: "Community"}), {target: {value: community}});
         fireEvent.change(portInput, {target: {value: port}});
         await act(async () => fireEvent.click(submitButton));
 
-        expect(api.post).toHaveBeenCalledWith("/inventory/add", expect.objectContaining({inventoryType, address, port}));
+        expect(api.post).toHaveBeenCalledWith("/inventory/add", expect.objectContaining({inventoryType, address, port, community}));
     })
 
     it("rejects invalid security engines and saves a mixed-case engine ID", async () => {

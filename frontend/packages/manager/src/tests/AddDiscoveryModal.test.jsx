@@ -85,9 +85,10 @@ describe("AddDiscoveryModal", () => {
         expect(screen.queryByText("Name is required.")).not.toBeInTheDocument();
     });
 
-    it("posts a valid new entry with a blank port for the server default", async () => {
+    it("posts a valid new entry with its community spaces and a blank port", async () => {
+        const community = " comm pub ";
         api.post.mockResolvedValue({data: "success"});
-        await act(async () => renderModal({initialEntry: baseEntry({port: ""})}));
+        await act(async () => renderModal({initialEntry: baseEntry({port: "", community})}));
         expect(input("port")).toHaveAccessibleDescription("Leave blank to use port 161.");
         fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit"));
         await sleep(10);
@@ -95,7 +96,7 @@ describe("AddDiscoveryModal", () => {
         expect(api.post).toHaveBeenCalledTimes(1);
         const [url, payload] = api.post.mock.calls[0];
         expect(url).toBe("/discovery/add");
-        expect(payload).toMatchObject({name: "office-lan", networkAddress: "10.0.0.0/24", community: "public", port: ""});
+        expect(payload).toMatchObject({name: "office-lan", networkAddress: "10.0.0.0/24", community, port: ""});
         expect(discoveryMocks.makeChange).toHaveBeenCalled();
     });
 

@@ -183,7 +183,7 @@ def test_add_entry_no_warning_when_groups_exist(client, collections):
     ({"frequency": "21599"}, "at least 21600"),
     ({"version": "3", "secret": ""}, "secret is required"),
     ({"community": ""}, "community string is required"),
-    ({"community": "bad community"}, "Community contains unsupported"),
+    ({"community": "bad,community"}, "Community contains unsupported"),
     ({"securityEngine": "xyz"}, "10 to 64 hexadecimal"),
     ({"deviceRules": [{"name": "r", "patterns": "", "group": "g"}]}, "requires a name, pattern, and group"),
 ])
@@ -212,7 +212,12 @@ def test_add_entry_validation(client, collections, mark_dirty, changes, message)
     ({"frequency": 2**63}, "exceeds the supported range"),
     ({"name": None}, "Name is required"),
     ({"version": "3", "secret": None}, "secret is required"),
+    ({"version": "3", "secret": "bad secret"}, "Secret contains unsupported"),
     ({"community": None}, "community string is required"),
+    ({"version": "1", "community": " \t "}, "community string is required"),
+    ({"community": " \t "}, "community string is required"),
+    ({"community": "monitoring\ncommunity"}, "Community contains unsupported"),
+    ({"version": "3", "secret": "valid-secret", "community": " \t "}, "Community contains unsupported"),
     ({"deviceRules": {}}, "must be a list"),
     ({"deviceRules": [None]}, "requires a name, pattern, and group"),
     ({"deviceRules": [{"name": "r", "patterns": "*", "group": 1}]}, "requires a name, pattern, and group"),
@@ -251,6 +256,25 @@ def test_add_entry_normalizes_optional_fields_and_integer_input(client, collecti
     assert inserted["delete_already_discovered"] is False
     assert inserted["device_rules"] is None
     collections.find.assert_not_called()
+
+
+@pytest.mark.parametrize("editing", [False, True], ids=["add", "edit"])
+@pytest.mark.parametrize("version", ["1", "2c"])
+def test_mutations_preserve_community_whitespace(client, collections, mark_dirty, editing, version):
+    community = " \tmonitoring community  "
+    payload = {**valid_payload, "version": version, "community": community}
+    if editing:
+        collections.find_one.side_effect = [None, stored_document]
+        collections.update_one.return_value.matched_count = 1
+        response = client.post(f"/discovery/update/{entry_id}", json=payload)
+        record = collections.update_one.call_args.args[2]["$set"]
+    else:
+        response = client.post("/discovery/add", json=payload)
+        record = collections.insert_one.call_args.args[1]
+
+    assert response.status_code == 200
+    assert record["community"] == community
+    mark_dirty.assert_called_once_with("discovery")
 
 
 @pytest.mark.parametrize("editing", [False, True], ids=["add", "edit"])

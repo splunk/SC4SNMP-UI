@@ -1,10 +1,5 @@
 const supportedVersions = ['1', '2c', '3'];
 
-const invalidCredential = (value) => {
-    const text = value ?? '';
-    return typeof text !== 'string' || /[^.a-zA-Z0-9_-]/.test(text);
-};
-
 export default function validateSnmpFields(fields, { allowInheritedVersion = false } = {}) {
     const { version, port, community, secret, securityEngine } = fields;
     const errors = { version: [], port: [], community: [], secret: [], securityEngine: [] };
@@ -21,15 +16,19 @@ export default function validateSnmpFields(fields, { allowInheritedVersion = fal
         errors.port.push('Port must be an integer from 1 to 65535.');
     }
 
-    if (invalidCredential(community)) {
-        errors.community.push('Community contains unsupported characters.');
-    } else if ((version === '1' || version === '2c') && !community) {
+    const communityText = community ?? '';
+    const communityIsBlank = typeof communityText === 'string' && communityText.trim() === '';
+    if ((version === '1' || version === '2c') && communityIsBlank) {
         errors.community.push('Community is required for SNMP v1 and v2c.');
+    } else if (typeof communityText !== 'string'
+        || (communityIsBlank && communityText !== '') || /[^.a-zA-Z0-9_ \t-]/.test(communityText)) {
+        errors.community.push('Community contains unsupported characters.');
     }
 
-    if (invalidCredential(secret)) {
+    const secretText = secret ?? '';
+    if (typeof secretText !== 'string' || /[^.a-zA-Z0-9_-]/.test(secretText)) {
         errors.secret.push('Secret contains unsupported characters.');
-    } else if (version === '3' && !secret) {
+    } else if (version === '3' && !secretText) {
         errors.secret.push('Secret is required for SNMP v3.');
     }
 

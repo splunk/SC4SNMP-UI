@@ -56,7 +56,17 @@ describe("validateDiscovery", () => {
         expect(validateDiscovery({...valid(), version: "1", community: ""})[1].community).toHaveLength(1);
     });
 
-    it.each([" ", " public", "pub lic", "public\n"])("reports whitespace in community %p as a format error", (community) => {
+    it.each([" ", "\t "])("treats whitespace-only community %p as missing", (community) => {
+        expect(validateDiscovery({...valid(), community})[1].community).toEqual([
+            "Community is required for SNMP v1 and v2c.",
+        ]);
+    });
+
+    it.each(["comm pub", " comm pub ", "comm\tpub"])("accepts whitespace in nonblank community %p", (community) => {
+        expect(validateDiscovery({...valid(), community})[0]).toBe(true);
+    });
+
+    it.each(["comm,pub", "public\n"])("rejects unsupported characters in community %p", (community) => {
         expect(validateDiscovery({...valid(), community})[1].community).toEqual([
             "Community contains unsupported characters.",
         ]);
