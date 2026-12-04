@@ -85,16 +85,17 @@ describe("AddDiscoveryModal", () => {
         expect(screen.queryByText("Name is required.")).not.toBeInTheDocument();
     });
 
-    it("posts a valid new entry to /discovery/add", async () => {
+    it("posts a valid new entry with a blank port for the server default", async () => {
         api.post.mockResolvedValue({data: "success"});
-        await act(async () => renderModal({initialEntry: baseEntry()}));
+        await act(async () => renderModal({initialEntry: baseEntry({port: ""})}));
+        expect(input("port")).toHaveAccessibleDescription("Leave blank to use port 161.");
         fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit"));
         await sleep(10);
 
         expect(api.post).toHaveBeenCalledTimes(1);
         const [url, payload] = api.post.mock.calls[0];
         expect(url).toBe("/discovery/add");
-        expect(payload).toMatchObject({name: "office-lan", networkAddress: "10.0.0.0/24", community: "public"});
+        expect(payload).toMatchObject({name: "office-lan", networkAddress: "10.0.0.0/24", community: "public", port: ""});
         expect(discoveryMocks.makeChange).toHaveBeenCalled();
     });
 
@@ -207,13 +208,18 @@ describe("AddDiscoveryModal", () => {
         expect(yes).toBeChecked();
     });
 
-    it("posts to /discovery/update/<id> on edit and keeps the name read-only", async () => {
+    it("saves a loaded mixed-case security engine on edit and keeps the name read-only", async () => {
+        const securityEngine = "80000009030005300A0b0C";
         api.post.mockResolvedValue({data: "success"});
-        await act(async () => renderModal({initialEntry: baseEntry(), initialIsEdit: true, initialEntryId: "abc123"}));
+        await act(async () => renderModal({
+            initialEntry: baseEntry({version: "3", community: "", secret: "my-secret", securityEngine}),
+            initialIsEdit: true,
+            initialEntryId: "abc123",
+        }));
         expect(input("name")).toBeDisabled();
-        fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit"));
-        await sleep(10);
-        expect(api.post.mock.calls[0][0]).toBe("/discovery/update/abc123");
+        expect(input("securityEngine")).toHaveValue(securityEngine);
+        await act(async () => fireEvent.click(screen.getByDataTest("sc4snmp:discovery:submit")));
+        expect(api.post).toHaveBeenCalledWith("/discovery/update/abc123", expect.objectContaining({securityEngine}));
     });
 
     it("shows the IPv6 hint only for IPv6 networks and warns about very large subnets", async () => {

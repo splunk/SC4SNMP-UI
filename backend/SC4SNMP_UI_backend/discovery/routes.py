@@ -74,7 +74,7 @@ def _validate_entry(entry):
     if entry["secret"] and not re.fullmatch(r"[.a-zA-Z0-9_-]+", entry["secret"]):
         return "Secret contains unsupported characters."
     security_engine = entry["security_engine"]
-    if security_engine and not re.fullmatch(r"(?:[A-F0-9]{10,64}|[a-f0-9]{10,64})", security_engine):
+    if security_engine and not re.fullmatch(r"[0-9A-Fa-f]{10,64}", security_engine):
         return "Security engine must be 10 to 64 hexadecimal characters."
     return None
 

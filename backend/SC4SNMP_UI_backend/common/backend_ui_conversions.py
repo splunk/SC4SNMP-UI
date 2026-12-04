@@ -221,19 +221,25 @@ class GroupConversion(Conversion):
         return result
 
 
+def _port_is_blank(value):
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 class GroupDeviceConversion(Conversion):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.optional_fields = ["port", "version", "community", "secret", "security_engine"]
+        self.optional_fields = ["version", "community", "secret", "security_engine"]
 
     def backend2ui(self, document: dict, **kwargs):
         if "group_id" in kwargs.keys() and "device_id" in kwargs.keys():
             group_id = kwargs["group_id"]
             device_id = kwargs["device_id"]
+            port = document.get("port")
             result = {
                 "_id": f"{group_id}-{device_id}",
                 "groupId": str(group_id),
-                "address": document['address']
+                "address": document['address'],
+                "port": "" if _port_is_blank(port) else str(port),
             }
             for backend_key in self.optional_fields:
                 ui_key = snake_case2camel_case(backend_key)
@@ -253,8 +259,9 @@ class GroupDeviceConversion(Conversion):
             ui_key = snake_case2camel_case(backend_key)
             if len(document[ui_key]) > 0:
                 result.update({f"{backend_key}": str(document[ui_key])})
-        if len(document['port']) > 0:
-            result.update({"port": int(document['port'])})
+        port = document.get("port")
+        if not _port_is_blank(port):
+            result["port"] = int(str(port))
         return result
 
 
@@ -264,6 +271,7 @@ class InventoryConversion(Conversion):
 
     def ui2backend(self, document: dict, **kwargs):
         if "delete" in kwargs.keys():
+            port = document.get("port")
             profiles = ""
             for i in range(len(document['profiles'])):
                 profiles += f"{document['profiles'][i]}"
@@ -271,7 +279,7 @@ class InventoryConversion(Conversion):
                     profiles += ";"
             result = {
                 'address': document['address'],
-                'port': int(document['port']) if str(document.get('port', "")).strip() else 161,
+                'port': 161 if _port_is_blank(port) else int(port),
                 'version': document['version'],
                 'community': document['community'],
                 'secret': document['secret'],
@@ -319,10 +327,10 @@ class DiscoveryConversion(Conversion):
     )
 
     @staticmethod
-    def _integer(value):
+    def _integer(value, pattern=r"[+-]?[0-9]+"):
         if type(value) is int:
             return value
-        if isinstance(value, str) and re.fullmatch(r"[+-]?[0-9]+", value.strip()):
+        if isinstance(value, str) and re.fullmatch(pattern, value.strip()):
             try:
                 return int(value)
             except ValueError:
@@ -370,11 +378,12 @@ class DiscoveryConversion(Conversion):
     def ui2backend(self, document: dict, **kwargs):
         if not isinstance(document, dict):
             raise ValueError("Discovery entry must be a JSON object.")
+        port = document.get("port")
         return {
             "name": self._text(document.get("name"), "Name").strip(),
             "network_address": self._text(document.get("networkAddress"), "Network address").strip(),
             "version": self._text(document.get("version", "2c"), "SNMP version"),
-            "port": self._integer(document.get("port", 161)),
+            "port": 161 if _port_is_blank(port) else self._integer(port, r"[0-9]+"),
             "community": self._text(document.get("community"), "Community"),
             "secret": self._text(document.get("secret"), "Secret"),
             "security_engine": self._text(document.get("securityEngine"), "Security engine"),

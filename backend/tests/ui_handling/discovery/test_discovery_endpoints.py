@@ -199,7 +199,15 @@ def test_add_entry_validation(client, collections, mark_dirty, changes, message)
 @pytest.mark.parametrize("path", ["/discovery/add", f"/discovery/update/{entry_id}"])
 @pytest.mark.parametrize("changes, message", [
     ({"port": 161.5}, "must be integers"),
+    ({"port": 161.0}, "must be integers"),
     ({"port": True}, "must be integers"),
+    ({"port": "+161"}, "must be integers"),
+    ({"port": "1e3"}, "must be integers"),
+    ({"port": "161.0"}, "must be integers"),
+    ({"port": "0xA1"}, "must be integers"),
+    ({"port": "1_61"}, "must be integers"),
+    ({"port": 0}, "between 1 and 65535"),
+    ({"port": 65536}, "between 1 and 65535"),
     ({"frequency": 21600.5}, "must be integers"),
     ({"frequency": 2**63}, "exceeds the supported range"),
     ({"name": None}, "Name is required"),
@@ -245,6 +253,33 @@ def test_add_entry_normalizes_optional_fields_and_integer_input(client, collecti
     collections.find.assert_not_called()
 
 
+@pytest.mark.parametrize("editing", [False, True], ids=["add", "edit"])
+@pytest.mark.parametrize(("port_field", "expected"), [
+    ({}, 161),
+    ({"port": None}, 161),
+    ({"port": ""}, 161),
+    ({"port": "  "}, 161),
+    ({"port": " 1 "}, 1),
+    ({"port": "65535"}, 65535),
+    ({"port": 65535}, 65535),
+])
+def test_mutations_store_default_or_explicit_port(client, collections, mark_dirty, editing, port_field, expected):
+    payload = {key: value for key, value in valid_payload.items() if key != "port"}
+    payload.update(port_field)
+    if editing:
+        collections.find_one.side_effect = [None, stored_document]
+        collections.update_one.return_value.matched_count = 1
+        response = client.post(f"/discovery/update/{entry_id}", json=payload)
+        record = collections.update_one.call_args.args[2]["$set"]
+    else:
+        response = client.post("/discovery/add", json=payload)
+        record = collections.insert_one.call_args.args[1]
+
+    assert response.status_code == 200
+    assert record["port"] == expected
+    mark_dirty.assert_called_once_with("discovery")
+
+
 def test_add_entry_rejects_duplicate_name(client, collections):
     collections.find_one.return_value = stored_document
 
@@ -267,15 +302,20 @@ def test_add_entry_duplicate_key_race_returns_400(client, collections, mark_dirt
     assert not mark_dirty.called
 
 
-def test_update_entry_success(client, collections, mark_dirty):
+def test_update_entry_preserves_mixed_case_security_engine(client, collections, mark_dirty):
+    security_engine = "80000009030005300A0b0C"
     collections.find_one.side_effect = [None, stored_document]  # duplicate check, existing entry
 
-    response = client.post(f"/discovery/update/{entry_id}", json={**valid_payload, "port": "1161"})
+    response = client.post(f"/discovery/update/{entry_id}", json={
+        **valid_payload, "port": "1161", "version": "3", "community": "", "secret": "test-secret",
+        "securityEngine": security_engine,
+    })
 
     assert response.status_code == 200
     update_call = collections.update_one.call_args
     assert update_call.args[1] == {"_id": ObjectId(entry_id)}
     assert update_call.args[2]["$set"]["port"] == 1161
+    assert update_call.args[2]["$set"]["security_engine"] == security_engine
     mark_dirty.assert_called_once_with("discovery")
 
 

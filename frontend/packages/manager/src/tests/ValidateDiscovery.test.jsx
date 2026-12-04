@@ -41,7 +41,7 @@ describe("validateDiscovery", () => {
         expect(errors.port).toHaveLength(1);
     });
 
-    it.each(["1", "65535"])("accepts port %p", (port) => {
+    it.each(["1", "65535", "", " "])("accepts port %p", (port) => {
         expect(validateDiscovery({...valid(), port})[0]).toBe(true);
     });
 
@@ -54,6 +54,16 @@ describe("validateDiscovery", () => {
     it("requires community for v1/v2c", () => {
         expect(validateDiscovery({...valid(), community: ""})[1].community).toHaveLength(1);
         expect(validateDiscovery({...valid(), version: "1", community: ""})[1].community).toHaveLength(1);
+    });
+
+    it.each([" ", " public", "pub lic", "public\n"])("reports whitespace in community %p as a format error", (community) => {
+        expect(validateDiscovery({...valid(), community})[1].community).toEqual([
+            "Community contains unsupported characters.",
+        ]);
+    });
+
+    it.each(["", "4"])("rejects unsupported SNMP version %p", (version) => {
+        expect(validateDiscovery({...valid(), version})[1].version).toEqual(["Select a supported SNMP version."]);
     });
 
     it("requires secret for v3 but not community", () => {
@@ -111,7 +121,7 @@ describe("validateDiscovery", () => {
         expect(errors.networkAddress.length).toBe(1);
     });
 
-    it.each(["161.0", "1e3", "-1", "0x10", "", " "])("rejects non-integer port '%s'", (port) => {
+    it.each(["161.0", "1e3", "-1", "0x10", "+161"])("rejects non-decimal port '%s'", (port) => {
         const [ok, errors] = validateDiscovery({...valid(), port});
         expect(ok).toBe(false);
         expect(errors.port.length).toBe(1);

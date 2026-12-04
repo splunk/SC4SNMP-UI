@@ -39,7 +39,8 @@ function AddDeviceModal(){
 
     const handleChangeVersion = useCallback((e, { value: val }) => {
         GrCtx.setVersion(val);
-    }, [GrCtx]);
+        ValCtx.resetErrors('version');
+    }, [GrCtx, ValCtx]);
 
     const handleChangeCommunity = useCallback((e, { value: val }) => {
         GrCtx.setCommunity(val);
@@ -135,7 +136,7 @@ function AddDeviceModal(){
                             {((ValCtx.addressErrors) ? ValCtx.addressErrors.map((el) => <P data-test="sc4snmp:ip-error" key={createDOMID()} style={validationMessage}>{el}</P>) : <P/>)}
                         </ValidationGroup>
                     </StyledControlGroup>
-                    <StyledControlGroup labelWidth={140} label="Port" >
+                    <StyledControlGroup labelWidth={140} label="Port" help="Leave blank to use the group's port from Inventory.">
                         <ValidationGroup>
                             <Text data-test="sc4snmp:form:port-input" value={GrCtx.port} onChange={handleChangePort} error={(!!(ValCtx.portErrors))}/>
                             {((ValCtx.portErrors) ? ValCtx.portErrors.map((el) => <P data-test="sc4snmp:port-error" key={createDOMID()} style={validationMessage}>{el}</P>) : <P/>)}
@@ -149,6 +150,7 @@ function AddDeviceModal(){
                             <Select.Option data-test="sc4snmp:form:version-2c" label="2c" value="2c"/>
                             <Select.Option data-test="sc4snmp:form:version-3" label="3" value="3"/>
                         </Select>
+                        {ValCtx.versionErrors?.map((message) => <P key={message} style={validationMessage}>{message}</P>)}
                     </StyledControlGroup>
 
                     <StyledControlGroup labelWidth={140} label="Community">

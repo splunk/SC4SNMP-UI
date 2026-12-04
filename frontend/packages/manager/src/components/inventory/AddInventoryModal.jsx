@@ -36,7 +36,8 @@ function AddInventoryModal() {
 
     const handleChangeVersion = useCallback((e, { value: val }) => {
         InvCtx.setVersion(val);
-    }, [InvCtx]);
+        ValCtx.resetErrors('version');
+    }, [InvCtx, ValCtx]);
 
     const handleChangeCommunity = useCallback((e, { value: val }) => {
         InvCtx.setCommunity(val);
@@ -196,7 +197,7 @@ function AddInventoryModal() {
                             {((ValCtx.addressErrors) ? ValCtx.addressErrors.map((el) => <P data-test="sc4snmp:ip-group-error" key={createDOMID()} style={validationMessage}>{el}</P>) : <P/>)}
                         </ValidationGroup>
                     </StyledControlGroup>
-                    <StyledControlGroup labelWidth={140} label={((InvCtx.inventoryType === "Group") ? "Port (optional)" : "Port")}>
+                    <StyledControlGroup labelWidth={140} label="Port" help="Leave blank to use port 161.">
                         <ValidationGroup>
                             <Text data-test="sc4snmp:form:port-input" value={InvCtx.port} onChange={handleChangePort} error={(!!(ValCtx.portErrors))}/>
                             {((ValCtx.portErrors) ? ValCtx.portErrors.map((el) => <P data-test="sc4snmp:port-error" key={createDOMID()} style={validationMessage}>{el}</P>) : <P/>)}
@@ -209,6 +210,7 @@ function AddInventoryModal() {
                             <Select.Option data-test="sc4snmp:form:version-2c" label="2c" value="2c"/>
                             <Select.Option data-test="sc4snmp:form:version-3" label="3" value="3"/>
                         </Select>
+                        {ValCtx.versionErrors?.map((message) => <P key={message} style={validationMessage}>{message}</P>)}
                     </StyledControlGroup>
 
                     <StyledControlGroup label="Community" labelWidth={140}>
