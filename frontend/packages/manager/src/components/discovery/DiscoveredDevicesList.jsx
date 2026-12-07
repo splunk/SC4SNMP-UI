@@ -6,9 +6,9 @@ import Select from '@splunk/react-ui/Select';
 import Table from '@splunk/react-ui/Table';
 import api from '../../api';
 import { StyledFramedTable } from '../../styles/common/ListStyles';
-import { ResultsToolbar } from '../../styles/discovery/DiscoveryStyle';
+import { ResultsControls, ResultsToolbar } from '../../styles/discovery/DiscoveryStyle';
 
-const pageSizes = [10, 20, 50, 100];
+const pageSizes = [3, 20, 50, 100];
 const lastSeenFormat = new Intl.DateTimeFormat(undefined, {
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -81,31 +81,33 @@ function DiscoveredDevicesList({ enabled = null }) {
     return (
         <>
             <ResultsToolbar>
-                <Select
-                    data-test="sc4snmp:discovery-results-entry"
-                    prefixLabel="Entry"
-                    value={entry}
-                    filter
-                    onChange={(event, { value }) => {
-                        setEntry(value);
-                        setPage(1);
-                    }}
-                >
-                    <Select.Option label="All" value="" />
-                    {entries.map((name) => <Select.Option key={name} label={name} value={name} />)}
-                </Select>
-                <Select
-                    data-test="sc4snmp:discovery-results-pagination"
-                    appearance="subtle"
-                    suffixLabel="devices per page"
-                    value={perPage}
-                    onChange={(event, { value }) => {
-                        setPerPage(value);
-                        setPage(1);
-                    }}
-                >
-                    {pageSizes.map((size) => <Select.Option key={size} label={String(size)} value={size} />)}
-                </Select>
+                <ResultsControls>
+                    <Select
+                        data-test="sc4snmp:discovery-results-entry"
+                        prefixLabel="Entry"
+                        value={entry}
+                        filter
+                        onChange={(event, { value }) => {
+                            setEntry(value);
+                            setPage(1);
+                        }}
+                    >
+                        <Select.Option label="All" value="" />
+                        {entries.map((name) => <Select.Option key={name} label={name} value={name} />)}
+                    </Select>
+                    <Select
+                        data-test="sc4snmp:discovery-results-pagination"
+                        appearance="subtle"
+                        suffixLabel="devices per page"
+                        value={perPage}
+                        onChange={(event, { value }) => {
+                            setPerPage(value);
+                            setPage(1);
+                        }}
+                    >
+                        {pageSizes.map((size) => <Select.Option key={size} label={String(size)} value={size} />)}
+                    </Select>
+                </ResultsControls>
                 <Paginator
                     aria-label="Discovered devices pages"
                     current={results.page}

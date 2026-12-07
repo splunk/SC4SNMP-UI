@@ -12,6 +12,13 @@ export const ResultsToolbar = styled(Pagination)`
     margin-top: ${variables.spacingSmall};
 `;
 
+export const ResultsControls = styled.div`
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: ${variables.spacingSmall};
+`;
+
 export const DeviceRulesTableContainer = styled.div`
     width: fit-content;
     min-width: 50%;
