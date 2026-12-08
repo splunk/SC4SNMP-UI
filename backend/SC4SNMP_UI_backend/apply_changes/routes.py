@@ -1,3 +1,5 @@
+from contextlib import nullcontext
+
 from flask import Blueprint, jsonify, current_app, request
 from SC4SNMP_UI_backend.auth.utils import login_required
 from SC4SNMP_UI_backend.apply_changes.apply_changes import ApplyChanges
@@ -15,10 +17,11 @@ from SC4SNMP_UI_backend.common.file_to_config_utils import (
     groups_yaml_to_documents,
     profiles_yaml_to_documents,
     inventory_csv_to_documents,
-    discovery_yaml_to_documents,
+    load_discovery_yaml_documents,
 )
 from SC4SNMP_UI_backend.common.mongo_utils import run_write
 from SC4SNMP_UI_backend.common.change_tracking import JOB_TYPES, mark_section_dirty
+from SC4SNMP_UI_backend.common.discovery_config import DiscoveryConfigBusy, discovery_config_lock
 import os
 import traceback
 import yaml
@@ -44,15 +47,15 @@ def _section_file_path(section_key):
 
 def _load_yaml_section(section_key):
     """
-    Reads and parses a section file with plain PyYAML (not ruamel), since the
-    result is inserted straight into Mongo and must not carry ruamel's
-    CommentedMap/scalar-string wrappers. Returns None if the file isn't
-    present, so the caller can skip restoring that section.
+    Return None for a missing file. Discovery is parsed and validated in full
+    before any collection is written.
     """
     file_path = _section_file_path(section_key)
     if not os.path.exists(file_path):
         return None
     with open(file_path, "r") as file:
+        if section_key == "discovery":
+            return load_discovery_yaml_documents(file)
         return yaml.safe_load(file)
 
 
@@ -83,7 +86,7 @@ def _reconcile_inventory(inventory_documents, session=None):
         )
 
 
-def _restore_documents(session, groups_yaml, profiles_yaml, inventory_yaml, discovery_yaml):
+def _restore_documents(session, groups_yaml, profiles_yaml, inventory_yaml, discovery_documents):
     """
     Performs all Mongo writes for a restore, forwarding session (possibly
     None) to every write so common.mongo_utils.run_write can commit them
@@ -106,8 +109,7 @@ def _restore_documents(session, groups_yaml, profiles_yaml, inventory_yaml, disc
         inventory_documents = inventory_csv_to_documents(inventory_csv)
         _reconcile_inventory(inventory_documents, session=session)
 
-    if discovery_yaml is not None:
-        discovery_documents = discovery_yaml_to_documents(discovery_yaml)
+    if discovery_documents is not None:
         mongo_discovery.delete_many({}, session=session)
         if discovery_documents:
             mongo_discovery.insert_many(discovery_documents, session=session)
@@ -161,21 +163,26 @@ def load_config():
     groups_yaml = _load_yaml_section("groups")
     profiles_yaml = _load_yaml_section("profiles")
     inventory_yaml = _load_yaml_section("inventory")
-    discovery_yaml = _load_yaml_section("discovery")
+    try:
+        discovery_documents = _load_yaml_section("discovery")
+    except ValueError as error:
+        return jsonify({"message": f"Unable to restore Discovery: {error}"}), 400
 
-    if groups_yaml is None and profiles_yaml is None and inventory_yaml is None and discovery_yaml is None:
+    if groups_yaml is None and profiles_yaml is None and inventory_yaml is None and discovery_documents is None:
         result = jsonify({"message": "No section files found in the values directory to restore from."})
         return result, 400
 
-    run_write(lambda session: _restore_documents(session, groups_yaml, profiles_yaml, inventory_yaml, discovery_yaml))
-
-    if groups_yaml is not None or profiles_yaml is not None or inventory_yaml is not None:
-        mark_section_dirty("inventory")
-    if discovery_yaml is not None:
-        mark_section_dirty("discovery")
-
-    changes = ApplyChanges()
-    results, skipped = changes.apply_changes()
+    restoring_discovery = discovery_documents is not None
+    with discovery_config_lock() if restoring_discovery else nullcontext():
+        run_write(lambda session: _restore_documents(
+            session, groups_yaml, profiles_yaml, inventory_yaml, discovery_documents,
+        ))
+        if groups_yaml is not None or profiles_yaml is not None or inventory_yaml is not None:
+            mark_section_dirty("inventory")
+        if restoring_discovery:
+            mark_section_dirty("discovery")
+        changes = ApplyChanges()
+        results, skipped = changes.apply_changes(discovery_locked=restoring_discovery)
     message = "Configuration was restored from section files. " + _describe_results(results, skipped)
     result = jsonify({"message": message})
     return result, 200
@@ -183,6 +190,8 @@ def load_config():
 
 @apply_changes_blueprint.errorhandler(Exception)
 def handle_exception(e):
+    if isinstance(e, DiscoveryConfigBusy):
+        return jsonify({"message": str(e)}), 409
     current_app.logger.error(traceback.format_exc())
     if isinstance(e, (EmptyValuesFileException, YamlParserException, JobNotConfiguredException)):
         result = jsonify({"message": e.message})

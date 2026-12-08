@@ -221,7 +221,8 @@ def create_app():
         broker_transport_options = {
             "priority_steps": list(range(10)),
             "sep": ":",
-            "queue_order_strategy": "priority"
+            "queue_order_strategy": "priority",
+            "socket_timeout": 10,
         }
 
     app.config.from_mapping(

@@ -11,6 +11,7 @@ const noop = () => {};
 // Safe default so components (e.g. Header) work when rendered without the provider.
 const defaultContext = {
     change: false, makeChange: noop, entry: emptyEntry(), setEntry: noop,
+    activeView: 'entries', setActiveView: noop,
     entryId: null, setEntryId: noop, isEdit: false, setIsEdit: noop,
     addOpen: false, setAddOpen: noop, addModalToggle: { current: null }, resetForm: noop,
 };
@@ -19,6 +20,7 @@ const DiscoveryContext = createContext(defaultContext);
 
 export function DiscoveryContextProvider({ children }) {
     const [change, setChange] = useState(false);
+    const [activeView, setActiveView] = useState('entries');
     const [entry, setEntry] = useState(emptyEntry());
     const [entryId, setEntryId] = useState(null);
     const [isEdit, setIsEdit] = useState(false);
@@ -26,10 +28,11 @@ export function DiscoveryContextProvider({ children }) {
     const addModalToggle = useRef(null);
     const context = useMemo(() => ({
         change, makeChange: () => setChange((value) => !value), entry, setEntry,
+        activeView, setActiveView,
         entryId, setEntryId, isEdit, setIsEdit, addOpen, setAddOpen,
         addModalToggle,
         resetForm: () => { setEntry(emptyEntry()); setEntryId(null); },
-    }), [change, entry, entryId, isEdit, addOpen]);
+    }), [change, activeView, entry, entryId, isEdit, addOpen]);
     return <DiscoveryContext.Provider value={context}>{children}</DiscoveryContext.Provider>;
 }
 

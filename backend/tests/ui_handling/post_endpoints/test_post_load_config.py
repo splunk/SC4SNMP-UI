@@ -302,3 +302,20 @@ def test_load_config_restores_discovery_and_marks_it_dirty(client, tmp_path, mon
     assert [rule["name"] for rule in inserted[0]["device_rules"]] == ["b", "a"]
     mark_dirty.assert_called_once_with("discovery")
     assert response.json["message"].endswith("Discovery: configuration will be updated in approximately 1 seconds.")
+
+
+@pytest.mark.parametrize("invalid_yaml", ["- invalid", "broken: {}", "yes: {}\nyes: {}", "null"])
+def test_invalid_discovery_backup_does_not_restore_other_sections(
+    client, tmp_path, monkeypatch, mark_dirty, invalid_yaml
+):
+    monkeypatch.setattr(handling_chain, "VALUES_DIRECTORY", str(tmp_path))
+    (tmp_path / f"{TMP_FILE_PREFIX}discovery_autodiscovery.yaml").write_text(invalid_yaml)
+    (tmp_path / f"{TMP_FILE_PREFIX}scheduler_groups.yaml").write_text("{}")
+
+    with mock.patch("SC4SNMP_UI_backend.apply_changes.routes.run_write") as write:
+        response = client.post("/load-config")
+
+    assert response.status_code == 400
+    assert response.json["message"].startswith("Unable to restore Discovery:")
+    write.assert_not_called()
+    mark_dirty.assert_not_called()

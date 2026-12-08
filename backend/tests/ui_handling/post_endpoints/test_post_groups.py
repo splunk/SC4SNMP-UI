@@ -1,6 +1,7 @@
 from unittest import mock
 from unittest.mock import call, Mock
 from bson import ObjectId
+import pytest
 
 common_id = "635916b2c8cb7a15f28af40a"
 
@@ -288,9 +289,10 @@ def test_add_device_to_group_not_configured_in_inventory_success(m_find, m_updat
     assert response.json == "success"
 
 
+@pytest.mark.parametrize("port", ["", "  ", None])
 @mock.patch("pymongo.collection.Collection.update_one")
 @mock.patch("pymongo.collection.Collection.find")
-def test_add_device_to_group_configured_in_inventory_success(m_find, m_update, client):
+def test_add_device_to_group_configured_in_inventory_success(m_find, m_update, client, port):
 
     m_find.side_effect = [
         [backend_group_add_device_old()],  # call from group/routes.add_device_to_group
@@ -314,7 +316,7 @@ def test_add_device_to_group_configured_in_inventory_success(m_find, m_update, c
     ]
     m_update.return_value = None
 
-    response = client.post(f"/devices/add", json=ui_group_device_add_new_success())
+    response = client.post(f"/devices/add", json={**ui_group_device_add_new_success(), "port": port})
     m_find.assert_has_calls(calls_find)
     assert m_update.call_args == call({"_id": ObjectId(common_id)}, {"$set": backend_group_add_device_success_new()})
     assert response.json == "success"
@@ -661,13 +663,14 @@ def test_add_devices_to_group_bulk_not_configured_in_inventory_success(m_find, m
     }
 
 
+@pytest.mark.parametrize("port", ["", "  ", None])
 @mock.patch("pymongo.collection.Collection.update_one")
 @mock.patch("pymongo.collection.Collection.find")
-def test_add_devices_to_group_bulk_configured_in_inventory_partial_success(m_find, m_update, client):
+def test_add_devices_to_group_bulk_configured_in_inventory_partial_success(m_find, m_update, client, port):
     ui_devices = {
         "groupId": str(common_id),
         "devices": [
-            {"address": "2.2.2.2", "port": "", "version": "3", "community": "", "secret": "snmpv3", "securityEngine": ""},
+            {"address": "2.2.2.2", "port": port, "version": "3", "community": "", "secret": "snmpv3", "securityEngine": ""},
             {"address": "5.5.5.5", "port": "161", "version": "3", "community": "", "secret": "snmpv3", "securityEngine": ""},
         ]
     }

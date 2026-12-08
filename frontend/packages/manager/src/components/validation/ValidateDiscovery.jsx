@@ -1,3 +1,5 @@
+import validateSnmpFields from './ValidateSnmpFields';
+
 const isDigits = (value) => /^\d+$/.test(String(value ?? '').trim());
 
 // Same rules as python's ipaddress: four decimal octets without leading zeros.
@@ -30,10 +32,9 @@ const isIPv6 = (address) => {
 
 const validateDiscovery = (entry) => {
     const errors = {
-        name: [], networkAddress: [], port: [], version: [], community: [], secret: [],
-        securityEngine: [], frequency: [], deviceRules: [],
+        name: [], networkAddress: [], ...validateSnmpFields(entry), frequency: [], deviceRules: [],
     };
-    let valid = true;
+    let valid = Object.values(errors).every((messages) => messages.length === 0);
     const fail = (field, message) => {
         errors[field].push(message);
         valid = false;
@@ -60,27 +61,6 @@ const validateDiscovery = (entry) => {
         fail('networkAddress', 'Enter a valid IPv4 or IPv6 CIDR.');
     }
 
-    if (!isDigits(entry.port) || Number(entry.port) < 1 || Number(entry.port) > 65535) {
-        fail('port', 'Port must be an integer from 1 to 65535.');
-    }
-    if (!['1', '2c', '3'].includes(entry.version)) {
-        fail('version', 'Select a supported SNMP version.');
-    }
-    if (['1', '2c'].includes(entry.version) && !(entry.community || '').trim()) {
-        fail('community', 'Community is required for SNMP v1 and v2c.');
-    }
-    if (entry.community && !/^[.a-zA-Z0-9_-]+$/.test(entry.community)) {
-        fail('community', 'Community contains unsupported characters.');
-    }
-    if (entry.version === '3' && !(entry.secret || '').trim()) {
-        fail('secret', 'Secret is required for SNMP v3.');
-    }
-    if (entry.secret && !/^[.a-zA-Z0-9_-]+$/.test(entry.secret)) {
-        fail('secret', 'Secret contains unsupported characters.');
-    }
-    if (entry.securityEngine && !/^([A-F0-9]{10,64}|[a-f0-9]{10,64})$/.test(entry.securityEngine)) {
-        fail('securityEngine', 'Security engine must be 10 to 64 hexadecimal characters.');
-    }
     if (!isDigits(entry.frequency) || Number(entry.frequency) < 21600) {
         fail('frequency', 'Frequency must be at least 21600 seconds.');
     }
@@ -93,13 +73,19 @@ const validateDiscovery = (entry) => {
     return [valid, errors];
 };
 
-// Non-blocking hint: IPv4 shorter than /16 or IPv6 shorter than /112 means a very large scan.
-export const isLargeSubnet = (networkAddress) => {
-    const [address, bits] = (networkAddress || '').trim().split('/');
-    if (!address || !/^\d+$/.test(bits || '')) {
+// Defaults match the worker's 40-minute limit, 10 probes and 18 seconds per silent host.
+export const isLargeSubnet = (networkAddress, addressBudget = 1200) => {
+    const [address, bits, extra] = (networkAddress || '').trim().split('/');
+    if (extra !== undefined || !/^\d+$/.test(bits || '')) {
         return false;
     }
-    return address.includes(':') ? Number(bits) < 112 : Number(bits) < 16;
+    const ipv4 = isIPv4(address);
+    const hostBits = (ipv4 ? 32 : 128) - Number(bits);
+    if ((!ipv4 && !isIPv6(address)) || hostBits < 0) {
+        return false;
+    }
+    const reserved = hostBits > 1 ? (ipv4 ? 2 : 1) : 0;
+    return (2 ** hostBits) - reserved > addressBudget;
 };
 
 export default validateDiscovery;

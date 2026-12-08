@@ -1,6 +1,8 @@
 import time
 from unittest import mock
 
+import pytest
+
 from tests.auth.conftest import TEST_USERNAME, TEST_PASSWORD
 
 
@@ -81,6 +83,11 @@ def test_protected_route_returns_401_without_cookie(client):
     with mock.patch("pymongo.collection.Collection.count_documents", return_value=5):
         response = client.get("/profiles/count")
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize("path", ["entries", "count", "1/20"])
+def test_discovery_results_require_login(client, path):
+    assert client.get(f"/discovery/results/{path}").status_code == 401
 
 
 def test_protected_route_accessible_with_cookie(client):
