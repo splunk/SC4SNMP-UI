@@ -8,7 +8,7 @@ import api from '../../api';
 import { StyledFramedTable } from '../../styles/common/ListStyles';
 import { ResultsControls, ResultsToolbar } from '../../styles/discovery/DiscoveryStyle';
 
-const pageSizes = [3, 20, 50, 100];
+const pageSizes = [10, 20, 50, 100];
 const lastSeenFormat = new Intl.DateTimeFormat(undefined, {
     dateStyle: 'medium',
     timeStyle: 'short',
