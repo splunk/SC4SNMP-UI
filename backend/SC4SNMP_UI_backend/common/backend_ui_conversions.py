@@ -1,4 +1,5 @@
 from abc import abstractmethod
+import re
 
 
 def camel_case2snake_case(txt):
@@ -220,19 +221,25 @@ class GroupConversion(Conversion):
         return result
 
 
+def _port_is_blank(value):
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 class GroupDeviceConversion(Conversion):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.optional_fields = ["port", "version", "community", "secret", "security_engine"]
+        self.optional_fields = ["version", "community", "secret", "security_engine"]
 
     def backend2ui(self, document: dict, **kwargs):
         if "group_id" in kwargs.keys() and "device_id" in kwargs.keys():
             group_id = kwargs["group_id"]
             device_id = kwargs["device_id"]
+            port = document.get("port")
             result = {
                 "_id": f"{group_id}-{device_id}",
                 "groupId": str(group_id),
-                "address": document['address']
+                "address": document['address'],
+                "port": "" if _port_is_blank(port) else str(port),
             }
             for backend_key in self.optional_fields:
                 ui_key = snake_case2camel_case(backend_key)
@@ -252,8 +259,9 @@ class GroupDeviceConversion(Conversion):
             ui_key = snake_case2camel_case(backend_key)
             if len(document[ui_key]) > 0:
                 result.update({f"{backend_key}": str(document[ui_key])})
-        if len(document['port']) > 0:
-            result.update({"port": int(document['port'])})
+        port = document.get("port")
+        if not _port_is_blank(port):
+            result["port"] = int(str(port))
         return result
 
 
@@ -263,6 +271,7 @@ class InventoryConversion(Conversion):
 
     def ui2backend(self, document: dict, **kwargs):
         if "delete" in kwargs.keys():
+            port = document.get("port")
             profiles = ""
             for i in range(len(document['profiles'])):
                 profiles += f"{document['profiles'][i]}"
@@ -270,7 +279,7 @@ class InventoryConversion(Conversion):
                     profiles += ";"
             result = {
                 'address': document['address'],
-                'port': int(document['port']) if str(document.get('port', "")).strip() else 161,
+                'port': 161 if _port_is_blank(port) else int(port),
                 'version': document['version'],
                 'community': document['community'],
                 'secret': document['secret'],
@@ -317,26 +326,70 @@ class DiscoveryConversion(Conversion):
         "security_engine", "frequency", "delete_already_discovered", "device_rules",
     )
 
+    @staticmethod
+    def _integer(value, pattern=r"[+-]?[0-9]+"):
+        if type(value) is int:
+            return value
+        if isinstance(value, str) and re.fullmatch(pattern, value.strip()):
+            try:
+                return int(value)
+            except ValueError:
+                pass
+        raise ValueError("Port and frequency must be integers.")
+
+    @staticmethod
+    def _text(value, field):
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError(f"{field} must be a string.")
+        return value
+
+    @staticmethod
+    def _delete_value(value):
+        if value is None:
+            return False
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            value = value.strip().lower()
+            if value in ("true", "t", "yes", "y", "1"):
+                return True
+            if value in ("false", "f", "no", "n", "0", ""):
+                return False
+        raise ValueError("Delete already discovered must be true or false.")
+
+    @staticmethod
+    def _rules(rules):
+        if rules is None:
+            return None
+        if not isinstance(rules, list):
+            raise ValueError("Device rules must be a list.")
+        fields = ("name", "patterns", "group")
+        normalized = []
+        for rule in rules:
+            if not isinstance(rule, dict) or any(
+                not isinstance(rule.get(field), str) or not rule[field].strip() for field in fields
+            ):
+                raise ValueError("Each device rule requires a name, pattern, and group.")
+            normalized.append({field: rule[field].strip() for field in fields})
+        return normalized or None
+
     def ui2backend(self, document: dict, **kwargs):
-        delete_value = document.get("deleteAlreadyDiscovered", False)
-        if isinstance(delete_value, str):
-            delete_value = delete_value.strip().lower() in ("true", "t", "yes", "y", "1")
+        if not isinstance(document, dict):
+            raise ValueError("Discovery entry must be a JSON object.")
+        port = document.get("port")
         return {
-            "name": str(document.get("name", "")).strip(),
-            "network_address": str(document.get("networkAddress", "")).strip(),
-            "version": str(document.get("version") or "2c"),
-            "port": int(document.get("port") or 161),
-            "community": str(document.get("community") or ""),
-            "secret": str(document.get("secret") or ""),
-            "security_engine": str(document.get("securityEngine") or ""),
-            "frequency": int(document.get("frequency") or 86400),
-            "delete_already_discovered": delete_value,
-            "device_rules": [
-                {"name": str(rule.get("name", "")).strip(),
-                 "patterns": str(rule.get("patterns", "")).strip(),
-                 "group": str(rule.get("group", "")).strip()}
-                for rule in document.get("deviceRules", [])
-            ] or None,
+            "name": self._text(document.get("name"), "Name").strip(),
+            "network_address": self._text(document.get("networkAddress"), "Network address").strip(),
+            "version": self._text(document.get("version", "2c"), "SNMP version"),
+            "port": 161 if _port_is_blank(port) else self._integer(port, r"[0-9]+"),
+            "community": self._text(document.get("community"), "Community"),
+            "secret": self._text(document.get("secret"), "Secret"),
+            "security_engine": self._text(document.get("securityEngine"), "Security engine"),
+            "frequency": self._integer(document.get("frequency", 86400)),
+            "delete_already_discovered": self._delete_value(document.get("deleteAlreadyDiscovered")),
+            "device_rules": self._rules(document.get("deviceRules")),
         }
 
     def backend2ui(self, document: dict, **kwargs):

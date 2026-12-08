@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import PropTypes from 'prop-types';
 import Modal from '@splunk/react-ui/Modal';
+import NumberInput from '@splunk/react-ui/Number';
 import Text from '@splunk/react-ui/Text';
 import Select from '@splunk/react-ui/Select';
 import ComboBox from '@splunk/react-ui/ComboBox';
@@ -10,11 +12,12 @@ import TrashCanCross from '@splunk/react-icons/TrashCanCross';
 import P from '@splunk/react-ui/Paragraph';
 import { createDOMID } from '@splunk/ui-utils/id';
 import api from '../../api';
-import { StyledControlGroup, StyledModalBody, StyledModalHeader } from '../../styles/inventory/InventoryStyle';
+import { StyledControlGroup, StyledFormSection, StyledModalBody, StyledModalHeader } from '../../styles/inventory/InventoryStyle';
 import { useDiscoveryContext } from '../../store/discovery-contxt';
 import { useDiscoveryValidationContext } from '../../store/discovery-validation-contxt';
 import { useErrorsModalContext } from '../../store/errors-modal-contxt';
 import validateDiscovery, { isLargeSubnet } from '../validation/ValidateDiscovery';
+import ValidationGroup from '../validation/ValidationGroup';
 import { validationMessage } from '../../styles/ValidationStyles';
 
 const warningStyle = { color: '#b25f00' };
@@ -34,11 +37,15 @@ export const buildPayload = (entry) => {
     return payload;
 };
 
-function AddDiscoveryModal() {
+function AddDiscoveryModal({ scanWarningAddressCount }) {
     const ctx = useDiscoveryContext();
     const validation = useDiscoveryValidationContext();
     const errors = useErrorsModalContext();
     const [groups, setGroups] = useState([]);
+    const [retentionLabelId] = useState(() => createDOMID('discovery-retention-label'));
+    const [saving, setSaving] = useState(false);
+    const saveRequest = useRef(null);
+
     useEffect(() => {
         let active = true;
         api.get('/groups/names').then((response) => {
@@ -48,8 +55,12 @@ function AddDiscoveryModal() {
         }).catch(() => {});
         return () => { active = false; };
     }, []);
+    useEffect(() => () => { saveRequest.current = null; }, []);
 
     const setField = (field, value) => {
+        if (field === 'name' && saveRequest.current) {
+            saveRequest.current.nameChanged = true;
+        }
         ctx.setEntry((entry) => ({ ...entry, [field]: value }));
         validation.resetErrors(field);
     };
@@ -65,12 +76,18 @@ function AddDiscoveryModal() {
         validation.resetErrors('securityEngine');
     };
     const close = () => {
+        if (saveRequest.current) {
+            saveRequest.current.dismissed = true;
+        }
         validation.resetAllErrors();
         ctx.resetForm();
         ctx.setAddOpen(false);
         ctx.addModalToggle.current?.focus();
     };
     const submit = () => {
+        if (saveRequest.current) {
+            return;
+        }
         const [valid, fieldErrors] = validateDiscovery(ctx.entry);
         validation.resetAllErrors();
         if (!valid) {
@@ -78,17 +95,39 @@ function AddDiscoveryModal() {
             return;
         }
         const payload = buildPayload(ctx.entry);
+        const pending = { dismissed: false, nameChanged: false };
+        saveRequest.current = pending;
+        setSaving(true);
         const request = ctx.isEdit
             ? api.post(`/discovery/update/${ctx.entryId}`, payload)
             : api.post('/discovery/add', payload);
         request.then((response) => {
+            ctx.makeChange();
+            if (saveRequest.current !== pending || pending.dismissed) {
+                return;
+            }
             if (response.data?.message) {
                 errors.setOpen(true); errors.setErrorType('info'); errors.setMessage(response.data.message);
             }
-            ctx.makeChange(); close();
+            close();
         }).catch((error) => {
+            if (saveRequest.current !== pending || pending.dismissed) {
+                return;
+            }
+            const { field, message } = error.response?.data || {};
+            if (field === 'name' && message) {
+                if (!pending.nameChanged) {
+                    validation.setErrors('name', [message]);
+                }
+                return;
+            }
             errors.setOpen(true); errors.setErrorType('error');
-            errors.setMessage(error.response?.data?.message || 'Unable to save Discovery entry.');
+            errors.setMessage(message || 'Unable to save Discovery entry.');
+        }).finally(() => {
+            if (saveRequest.current === pending) {
+                saveRequest.current = null;
+                setSaving(false);
+            }
         });
     };
     const updateRule = (index, field, value) => {
@@ -123,15 +162,16 @@ function AddDiscoveryModal() {
             {input('name', 'Name', ctx.entry.name, { disabled: ctx.isEdit })}
             {input('networkAddress', 'Network address', network, { placeholder: '10.0.0.0/24' })}
             {network.includes(':') && <P data-test="sc4snmp:discovery:ipv6-hint">IPv6 networks are skipped unless ipv6Enabled is enabled in Helm values.</P>}
-            {isLargeSubnet(network) && <P style={warningStyle} data-test="sc4snmp:discovery:large-subnet-warning">
-                This is a very large network. Scanning it can take a long time and generate a lot of SNMP traffic.
+            {isLargeSubnet(network, scanWarningAddressCount) && <P style={warningStyle} data-test="sc4snmp:discovery:large-subnet-warning">
+                This subnet may take longer to scan than the worker allows. Consider a smaller CIDR to help the scan finish.
             </P>}
             <StyledControlGroup label="SNMP version" labelWidth={155}>
                 <Select data-test="sc4snmp:discovery:version-select" value={ctx.entry.version} onChange={(e, { value }) => setVersion(value)}>
                     <Select.Option label="1" value="1" /><Select.Option label="2c" value="2c" /><Select.Option label="3" value="3" />
                 </Select>
+                {fieldErrors('version')}
             </StyledControlGroup>
-            {input('port', 'Port', ctx.entry.port, { inputMode: 'numeric' })}
+            {input('port', 'Port', ctx.entry.port, { inputMode: 'numeric', help: 'Leave blank to use port 161.' })}
             {ctx.entry.version !== '3' && input('community', 'Community', ctx.entry.community)}
             {ctx.entry.version === '3' && <>
                 {input('secret', 'Secret', ctx.entry.secret, {
@@ -141,12 +181,28 @@ function AddDiscoveryModal() {
                     placeholder: 'optional', help: 'If left empty it will be discovered during runtime.',
                 })}
             </>}
-            {input('frequency', 'Frequency (seconds)', ctx.entry.frequency, { inputMode: 'numeric' })}
-            <StyledControlGroup label="Delete already discovered" labelWidth={155}>
-                <RadioBar value={String(ctx.entry.deleteAlreadyDiscovered)} onChange={(e, { value }) => setField('deleteAlreadyDiscovered', value === 'true')}>
-                    <RadioBar.Option value="true" label="Yes" /><RadioBar.Option value="false" label="No" />
-                </RadioBar>
+            <StyledControlGroup label="Frequency (seconds)" labelWidth={155}>
+                <ValidationGroup>
+                    <NumberInput
+                        data-test="sc4snmp:discovery:frequency-input"
+                        value={ctx.entry.frequency === '' ? undefined : Number(ctx.entry.frequency)}
+                        onChange={(e, { value }) => setField('frequency', value === undefined ? '' : String(value))}
+                        error={Boolean(validation.errors.frequency?.length)}
+                    />
+                    {fieldErrors('frequency')}
+                </ValidationGroup>
             </StyledControlGroup>
+            <StyledFormSection>
+                <span id={retentionLabelId}>Delete already discovered</span>
+                <RadioBar
+                    labelledBy={retentionLabelId}
+                    value={String(ctx.entry.deleteAlreadyDiscovered)}
+                    onChange={(e, { value }) => setField('deleteAlreadyDiscovered', value === 'true')}
+                >
+                    <RadioBar.Option value="true" label="Yes" />
+                    <RadioBar.Option value="false" label="No" />
+                </RadioBar>
+            </StyledFormSection>
             <P>Device rules are evaluated from top to bottom. Devices that match no rule use the default group. Groups can be selected from existing ones or typed in.</P>
             {rules.map((rule, index) => <div key={rule.id || index} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
                 <Text data-test="sc4snmp:discovery:rule-name" aria-label="Rule name" placeholder="Name" value={rule.name} onChange={(e, { value }) => updateRule(index, 'name', value)} />
@@ -163,9 +219,11 @@ function AddDiscoveryModal() {
         </StyledModalBody>
         <Modal.Footer>
             <Button data-test="sc4snmp:discovery:cancel" appearance="secondary" label="Cancel" onClick={close} />
-            <Button data-test="sc4snmp:discovery:submit" appearance="primary" label={ctx.isEdit ? 'Save' : 'Add'} onClick={submit} />
+            <Button data-test="sc4snmp:discovery:submit" appearance="primary" label={ctx.isEdit ? 'Save' : 'Add'} disabled={saving} onClick={submit} />
         </Modal.Footer>
     </Modal>;
 }
+
+AddDiscoveryModal.propTypes = { scanWarningAddressCount: PropTypes.number };
 
 export default AddDiscoveryModal;

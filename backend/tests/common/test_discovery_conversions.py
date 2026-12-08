@@ -1,8 +1,9 @@
 from bson import ObjectId
+import pytest
 
 from SC4SNMP_UI_backend.apply_changes.config_to_yaml_utils import DiscoveryToYamlDictConversion, DiscoveryTempHandling
 from SC4SNMP_UI_backend.common.backend_ui_conversions import DiscoveryConversion
-from SC4SNMP_UI_backend.common.file_to_config_utils import discovery_yaml_to_documents
+from SC4SNMP_UI_backend.common.file_to_config_utils import discovery_yaml_to_documents, load_discovery_yaml_documents
 
 ui_entry = {
     "name": "office-lan",
@@ -96,7 +97,6 @@ def test_discovery_yaml_to_documents_normalises_missing_values():
     documents = discovery_yaml_to_documents({
         "minimal": {"network_address": "10.0.0.0/24", "port": None, "frequency": None, "version": None,
                     "device_rules": []},
-        "skipped": "not-a-mapping",
     })
     assert documents == [{
         "name": "minimal", "network_address": "10.0.0.0/24", "version": "2c", "port": 161, "community": "",
@@ -106,5 +106,41 @@ def test_discovery_yaml_to_documents_normalises_missing_values():
 
 
 def test_discovery_yaml_to_documents_empty():
-    assert discovery_yaml_to_documents(None) == []
     assert discovery_yaml_to_documents({}) == []
+
+
+@pytest.mark.parametrize("source", [
+    "",
+    "[]",
+    "bad: not-a-mapping",
+    "discovery: {autodiscovery: {}}",
+    "bad: {network_address: invalid}",
+    "bad: {network_address: 10.0.0.0/24, device_rules: [false]}",
+    "bad: {network_address: 10.0.0.0/24, port: 161.5}",
+    "dup: {network_address: 10.0.0.0/24}\ndup: {network_address: 192.0.2.0/24}",
+])
+def test_load_discovery_section_rejects_malformed_configurations(source):
+    with pytest.raises(ValueError, match="Discovery"):
+        load_discovery_yaml_documents(source)
+
+
+def test_load_discovery_section_keeps_legacy_unquoted_names():
+    documents = load_discovery_yaml_documents(
+        "yes: {network_address: 10.0.0.0/24}\n"
+        "on: {network_address: 192.0.2.0/24, delete_already_discovered: on}\n"
+    )
+
+    assert [document["name"] for document in documents] == ["yes", "on"]
+    assert documents[1]["delete_already_discovered"] is True
+
+
+def test_exported_entry_names_round_trip_in_yaml_11_and_12(tmp_path):
+    import yaml
+
+    original = [{**backend_entry, "name": name} for name in ("yes", "on")]
+    path = tmp_path / "discovery.yaml"
+    converted = DiscoveryToYamlDictConversion().convert(original)
+    DiscoveryTempHandling(str(path)).parse_dict_to_yaml(converted, delete_tmp=False)
+
+    assert discovery_yaml_to_documents(yaml.safe_load(path.read_text())) == original
+    assert load_discovery_yaml_documents(path.read_text()) == original

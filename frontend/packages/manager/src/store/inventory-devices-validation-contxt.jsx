@@ -7,6 +7,7 @@ export function InventoryDevicesValidationContxtProvider(props){
     const [groupNameErrors, setGroupNameErrors] = useState(null);
     const [addressErrors, setAddressErrors] = useState(null);
     const [portErrors, setPortErrors] = useState(null);
+    const [versionErrors, setVersionErrors] = useState(null);
     const [communityErrors, setCommunityErrors] = useState(null);
     const [secretErrors, setSecretErrors] = useState(null);
     const [securityEngineErrors, setSecurityEngineErrors] = useState(null);
@@ -18,6 +19,7 @@ export function InventoryDevicesValidationContxtProvider(props){
         setGroupNameErrors(null);
         setAddressErrors(null);
         setPortErrors(null);
+        setVersionErrors(null);
         setCommunityErrors(null);
         setSecretErrors(null);
         setSecurityEngineErrors(null);
@@ -35,6 +37,9 @@ export function InventoryDevicesValidationContxtProvider(props){
                 break;
             case "port":
                 setPortErrors(null);
+                break;
+            case "version":
+                setVersionErrors(null);
                 break;
             case "community":
                 setCommunityErrors(null);
@@ -68,6 +73,9 @@ export function InventoryDevicesValidationContxtProvider(props){
             case "port":
                 setPortErrors(errors);
                 break;
+            case "version":
+                setVersionErrors(errors);
+                break;
             case "community":
                 setCommunityErrors(errors);
                 break;
@@ -94,6 +102,7 @@ export function InventoryDevicesValidationContxtProvider(props){
         groupNameErrors,
         addressErrors,
         portErrors,
+        versionErrors,
         communityErrors,
         secretErrors,
         securityEngineErrors,
