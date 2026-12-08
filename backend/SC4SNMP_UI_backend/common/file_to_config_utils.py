@@ -1,5 +1,9 @@
 import csv
 import io
+from ipaddress import ip_network
+
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
 
 
 TRUTHY_VALUES = {"t", "true", "y", "yes", "1"}
@@ -78,3 +82,83 @@ def inventory_csv_to_documents(csv_string: str) -> list:
             "delete": str_to_bool(row["delete"]),
         })
     return documents
+
+
+def _normalize_device_rules(rules):
+    if rules is None:
+        return None
+    if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
+        raise ValueError("Discovery device rules must be a list of mappings.")
+    return [
+        {field: _discovery_text(rule, field) for field in ("name", "patterns", "group")}
+        for rule in rules
+    ] or None
+
+
+def _discovery_text(entry, field):
+    value = entry.get(field)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"Discovery {field} must be a string.")
+    return value
+
+
+def _discovery_section_integer(value, default):
+    if value is None or value == "":
+        return default
+    if type(value) is int:
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            pass
+    raise ValueError("Discovery port and frequency must be integers.")
+
+
+def discovery_yaml_to_documents(discovery_dict: dict) -> list:
+    """Convert a discovery.autodiscovery mapping to flat discovery_ui documents."""
+    if not isinstance(discovery_dict, dict):
+        raise ValueError("Discovery section must be a mapping of entry names to configurations.")
+    documents = []
+    for name, entry in discovery_dict.items():
+        if not isinstance(name, str) or not name.strip() or not isinstance(entry, dict):
+            raise ValueError("Each Discovery entry must have a string name and a configuration mapping.")
+        network_address = _discovery_text(entry, "network_address").strip()
+        try:
+            ip_network(network_address, strict=False)
+        except ValueError:
+            raise ValueError("Each Discovery entry must have a valid network_address.") from None
+        port = _discovery_section_integer(entry.get("port"), 161)
+        if not 1 <= port <= 65535:
+            raise ValueError("Discovery port must be between 1 and 65535.")
+        frequency = _discovery_section_integer(entry.get("frequency"), 86400)
+        if not -(2**63) <= frequency < 2**63:
+            raise ValueError("Discovery frequency exceeds the supported range.")
+        version = str(entry.get("version") or "2c")
+        if version not in ("1", "2c", "3"):
+            raise ValueError("Discovery version must be 1, 2c, or 3.")
+        retention = entry.get("delete_already_discovered", False)
+        documents.append({
+            "name": name,
+            "network_address": network_address,
+            "version": version,
+            "port": port,
+            "community": _discovery_text(entry, "community"),
+            "secret": _discovery_text(entry, "secret"),
+            "security_engine": _discovery_text(entry, "security_engine"),
+            "frequency": frequency,
+            "delete_already_discovered": str_to_bool(retention) or str(retention).strip().lower() == "on",
+            "device_rules": _normalize_device_rules(entry.get("device_rules")),
+        })
+    return documents
+
+
+def load_discovery_yaml_documents(stream):
+    """Read Discovery section files using the YAML dialect used by the exporter."""
+    try:
+        discovery_section = YAML(typ="safe", pure=True).load(stream)
+    except YAMLError:
+        raise ValueError("Discovery section contains invalid YAML or duplicate keys.") from None
+    return discovery_yaml_to_documents(discovery_section)
