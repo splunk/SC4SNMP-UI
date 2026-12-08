@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from unittest import mock
 
 import pytest
@@ -5,7 +6,25 @@ from kubernetes.client import ApiException
 
 from SC4SNMP_UI_backend.apply_changes import tasks
 
-JOB_YAML = "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: j\n"
+JOB_YAML = """
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: j
+spec:
+  template:
+    spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: discovery
+          securityContext:
+            allowPrivilegeEscalation: false
+          env:
+            - name: LOG_LEVEL
+              value: INFO
+"""
 
 
 def test_discovery_job_is_unavailable_when_manifest_is_missing(tmp_path, monkeypatch):
@@ -35,9 +54,16 @@ def test_each_job_type_reads_its_own_manifest(tmp_path, monkeypatch):
             mock.patch.object(tasks.client, "BatchV1Api"), \
             mock.patch.object(tasks, "create_job_object", side_effect=lambda cfg: cfg):
         tasks.get_job_config("inventory")
-        tasks.get_job_config("discovery")
+        job, _ = tasks.get_job_config("discovery", snapshot_id="submitted")
 
     assert opened == [str(inventory_path), str(discovery_path)]
+    pod = job["spec"]["template"]["spec"]
+    assert pod["securityContext"]["seccompProfile"] == {"type": "RuntimeDefault"}
+    assert pod["containers"][0]["securityContext"] == {"allowPrivilegeEscalation": False}
+    assert pod["containers"][0]["env"] == [
+        {"name": "LOG_LEVEL", "value": "INFO"},
+        {"name": "DISCOVERY_SNAPSHOT_ID", "value": "submitted"},
+    ]
 
 
 @pytest.fixture()
@@ -45,22 +71,59 @@ def run_job_env(monkeypatch):
     monkeypatch.setattr(tasks, "JOB_CREATION_RETRIES", 2)
     connection = mock.MagicMock()
     connection.__enter__.return_value = connection
-    with mock.patch.object(tasks, "get_job_config", return_value=("job", "batch")), \
+    with mock.patch.object(tasks, "get_job_config", return_value=("job", "batch")) as get_config, \
             mock.patch.object(tasks, "MongoClient", return_value=connection), \
+            mock.patch.object(tasks, "discovery_config_lock", nullcontext), \
+            mock.patch.object(tasks, "job_available", return_value=True), \
+            mock.patch.object(tasks, "pending_discovery_snapshot", return_value="submitted") as pending, \
+            mock.patch.object(tasks, "consume_discovery_snapshot") as consume, \
             mock.patch.object(tasks, "get_job_state", return_value={"pending_revision": 7}), \
             mock.patch.object(tasks, "set_job_state") as set_state, \
             mock.patch.object(tasks, "mark_applied") as mark_applied, \
             mock.patch.object(tasks, "create_job") as create_job, \
             mock.patch.object(tasks.time, "sleep"):
-        yield mock.Mock(create_job=create_job, set_state=set_state, mark_applied=mark_applied)
+        yield mock.Mock(
+            create_job=create_job, set_state=set_state, mark_applied=mark_applied,
+            pending=pending, consume=consume, get_config=get_config,
+        )
 
 
-def test_run_job_marks_pending_revision_as_applied(run_job_env):
-    tasks.run_job("discovery")
+def test_inventory_job_marks_pending_revision_as_applied(run_job_env):
+    tasks.run_job("inventory")
 
     run_job_env.create_job.assert_called_once_with("batch", "job", tasks.JOB_NAMESPACE)
-    run_job_env.mark_applied.assert_called_once_with("discovery", 7, mock.ANY)
+    run_job_env.mark_applied.assert_called_once_with("inventory", 7, mock.ANY)
     assert run_job_env.set_state.call_args.kwargs["currently_scheduled"] is False
+
+
+def test_discovery_dispatch_pins_pending_snapshot_and_leaves_applied_to_loader(run_job_env):
+    tasks.run_job("discovery")
+
+    run_job_env.get_config.assert_called_once_with("discovery", snapshot_id="submitted")
+    run_job_env.consume.assert_called_once_with("submitted", mock.ANY)
+    run_job_env.mark_applied.assert_not_called()
+
+
+def test_discovery_dispatch_coalesces_only_a_new_explicit_apply(run_job_env):
+    run_job_env.pending.side_effect = ["earlier-apply", "later-apply"]
+    run_job_env.create_job.side_effect = [ApiException(status=409), None]
+
+    tasks.run_job("discovery")
+
+    assert run_job_env.get_config.call_args_list == [
+        mock.call("discovery", snapshot_id="earlier-apply"),
+        mock.call("discovery", snapshot_id="later-apply"),
+    ]
+    run_job_env.consume.assert_called_once_with("later-apply", mock.ANY)
+
+
+def test_discovery_dispatch_skips_when_there_is_no_pending_snapshot(run_job_env):
+    run_job_env.pending.return_value = None
+
+    tasks.run_job("discovery")
+
+    run_job_env.create_job.assert_not_called()
+    run_job_env.consume.assert_not_called()
 
 
 def test_run_job_gives_up_without_marking_applied(run_job_env):

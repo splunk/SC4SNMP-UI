@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import Table from '@splunk/react-ui/Table';
 import Paginator from '@splunk/react-ui/Paginator';
 import Select from '@splunk/react-ui/Select';
@@ -25,6 +25,8 @@ function DiscoveryList() {
     const [perPage, setPerPage] = useState('20');
     const [deleting, setDeleting] = useState(null);
     const [expandedRowId, setExpandedRowId] = useState(null);
+    const requestedPage = useRef(1);
+    const latestRequest = useRef(0);
 
     const showError = (error, fallback) => {
         errorCtx.setOpen(true);
@@ -32,18 +34,38 @@ function DiscoveryList() {
         errorCtx.setMessage(error.response?.data?.message || fallback);
     };
 
-    const fetchRows = (requestedPage, requestedPerPage) => api.get('/discovery/count').then(({ data: count }) => {
-        const maxPages = Math.max(1, Math.ceil(count / Number(requestedPerPage)));
-        const currentPage = Math.min(requestedPage, maxPages);
-        return api.get(`/discovery/${currentPage}/${requestedPerPage}`).then(({ data }) => {
-            setRows(data); setPage(currentPage); setPages(maxPages);
-        });
-    }).catch((error) => showError(error, 'Unable to load Discovery entries.'));
+    const fetchRows = async (nextPage, requestedPerPage) => {
+        requestedPage.current = nextPage;
+        latestRequest.current += 1;
+        const requestId = latestRequest.current;
+        try {
+            const { data: count } = await api.get('/discovery/count');
+            if (requestId !== latestRequest.current) {
+                return;
+            }
+            const maxPages = Math.max(1, Math.ceil(count / Number(requestedPerPage)));
+            const currentPage = Math.min(nextPage, maxPages);
+            const { data } = await api.get(`/discovery/${currentPage}/${requestedPerPage}`);
+            if (requestId === latestRequest.current) {
+                requestedPage.current = currentPage;
+                setRows(data);
+                setPage(currentPage);
+                setPages(maxPages);
+            }
+        } catch (error) {
+            if (requestId === latestRequest.current) {
+                showError(error, 'Unable to load Discovery entries.');
+            }
+        }
+    };
 
     // Refetch on mount and after every change, staying on the current page (clamped if it vanished).
     // Changing the page size fetches explicitly in its handler, so perPage is not a dependency.
+    useEffect(() => {
+        fetchRows(requestedPage.current, perPage);
+        return () => { latestRequest.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    useEffect(() => { fetchRows(page, perPage); }, [ctx.change]);
+    }, [ctx.change]);
 
     const handlePerPage = (e, { value }) => {
         setPerPage(value);
@@ -103,7 +125,11 @@ function DiscoveryList() {
                     <Table.Cell><RowActions><Button data-test="sc4snmp:discovery-row-edit" aria-label={`Edit ${row.name}`} icon={<Pencil />} onClick={() => edit(row)} /><Button data-test="sc4snmp:discovery-row-delete" aria-label={`Delete ${row.name}`} icon={<Trash />} onClick={() => askDelete(row)} /></RowActions></Table.Cell>
                 </Table.Row>)}</Table.Body>
         </StyledFramedTable>
-        <DeleteModal deleteName={deleting?.name || ''} handleDelete={remove} />
+        <DeleteModal
+            deleteName={deleting?.name || ''}
+            customWarning="Apply changes removes the schedule. Saved discovery results stay available."
+            handleDelete={remove}
+        />
     </div>;
 }
 

@@ -135,4 +135,49 @@ describe("DiscoveryList", () => {
         expect(pageFetches()).toHaveLength(2);
         expect(pageFetches()[1][0]).toBe("/discovery/1/50");
     });
+
+    it("keeps the latest page size's rows when an older request finishes later", async () => {
+        let resolveOldPage;
+        const oldPage = new Promise((resolve) => { resolveOldPage = resolve; });
+        api.get.mockImplementation((url) => {
+            if (url === "/discovery/count") { return Promise.resolve({data: 1}); }
+            if (url === "/discovery/1/20") { return oldPage; }
+            return Promise.resolve({data: [rows[1]]});
+        });
+
+        await act(async () => renderList());
+        await act(async () => { fireEvent.click(screen.getByDataTest("sc4snmp:discovery-pagination")); });
+        await act(async () => { fireEvent.click(screen.getByText("50")); });
+        expect(screen.getByText("dc-v3")).toBeInTheDocument();
+
+        await act(async () => { resolveOldPage({data: [rows[0]]}); });
+
+        expect(screen.getByText("dc-v3")).toBeInTheDocument();
+        expect(screen.queryByText("office-lan")).not.toBeInTheDocument();
+    });
+
+    it("does not let a pre-delete request restore a deleted row", async () => {
+        let resolveOldPage;
+        const oldPage = new Promise((resolve) => { resolveOldPage = resolve; });
+        api.get.mockImplementation((url) => {
+            if (url === "/discovery/count") { return Promise.resolve({data: 2}); }
+            if (url === "/discovery/1/20") { return Promise.resolve({data: rows}); }
+            if (!api.post.mock.calls.length) { return oldPage; }
+            return Promise.resolve({data: [rows[1]]});
+        });
+        api.post.mockResolvedValue({data: "success"});
+
+        await act(async () => renderList());
+        await act(async () => { fireEvent.click(screen.getByDataTest("sc4snmp:discovery-pagination")); });
+        await act(async () => { fireEvent.click(screen.getByText("50")); });
+        expect(api.get).toHaveBeenCalledWith("/discovery/1/50");
+        fireEvent.click(screen.getByRole("button", {name: "Delete office-lan"}));
+        await act(async () => { fireEvent.click(screen.getByDataTest("sc4snmp:delete-modal:delete-button")); });
+        expect(screen.queryByText("office-lan")).not.toBeInTheDocument();
+
+        await act(async () => { resolveOldPage({data: rows}); });
+
+        expect(screen.queryByText("office-lan")).not.toBeInTheDocument();
+        expect(screen.getByText("dc-v3")).toBeInTheDocument();
+    });
 });
