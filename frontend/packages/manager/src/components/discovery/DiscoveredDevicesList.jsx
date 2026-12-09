@@ -133,6 +133,29 @@ function DiscoveredDevicesList({ enabled = null }) {
             <ResultsToolbar>
                 <ResultsControls>
                     <Select
+                        data-test="sc4snmp:discovery-results-pagination"
+                        appearance="subtle"
+                        suffixLabel="devices per page"
+                        value={perPage}
+                        onChange={(event, { value }) => {
+                            setPerPage(value);
+                            setPage(1);
+                            clearSelection();
+                        }}
+                    >
+                        {pageSizes.map((size) => <Select.Option key={size} label={String(size)} value={size} />)}
+                    </Select>
+                    <Paginator
+                        aria-label="Discovered devices pages"
+                        current={results.page}
+                        totalPages={results.pages}
+                        alwaysShowLastPageLink
+                        onChange={(event, { page: nextPage }) => {
+                            setPage(nextPage);
+                            clearSelection();
+                        }}
+                    />
+                    <Select
                         data-test="sc4snmp:discovery-results-entry"
                         prefixLabel="Entry"
                         value={entry}
@@ -146,31 +169,6 @@ function DiscoveredDevicesList({ enabled = null }) {
                         <Select.Option label="All" value="" />
                         {entries.map((name) => <Select.Option key={name} label={name} value={name} />)}
                     </Select>
-                    <Select
-                        data-test="sc4snmp:discovery-results-pagination"
-                        appearance="subtle"
-                        suffixLabel="devices per page"
-                        value={perPage}
-                        onChange={(event, { value }) => {
-                            setPerPage(value);
-                            setPage(1);
-                            clearSelection();
-                        }}
-                    >
-                        {pageSizes.map((size) => <Select.Option key={size} label={String(size)} value={size} />)}
-                    </Select>
-                </ResultsControls>
-                <Paginator
-                    aria-label="Discovered devices pages"
-                    current={results.page}
-                    totalPages={results.pages}
-                    alwaysShowLastPageLink
-                    onChange={(event, { page: nextPage }) => {
-                        setPage(nextPage);
-                        clearSelection();
-                    }}
-                />
-                <ResultsControls>
                     <Checkbox checked={hideConfigured} onChange={(event, { checked }) => {
                         setHideConfigured(checked);
                         setPage(1);
@@ -178,14 +176,14 @@ function DiscoveredDevicesList({ enabled = null }) {
                     }}>
                         Hide devices already in Inventory
                     </Checkbox>
-                    <Button
-                        appearance="primary"
-                        label="Add to Inventory"
-                        disabled={loading || Boolean(resultsError) || selectedRows.length === 0}
-                        elementRef={importButtonRef}
-                        onClick={() => setImportRows(selectedRows)}
-                    />
                 </ResultsControls>
+                <Button
+                    appearance="primary"
+                    label="Add to Inventory"
+                    disabled={loading || Boolean(resultsError) || selectedRows.length === 0}
+                    elementRef={importButtonRef}
+                    onClick={() => setImportRows(selectedRows)}
+                />
             </ResultsToolbar>
             {entriesError && <Message appearance="fill" type="error">{entriesError}</Message>}
             {resultsError && <Message appearance="fill" type="error">{resultsError}</Message>}

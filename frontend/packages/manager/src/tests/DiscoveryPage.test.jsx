@@ -131,6 +131,20 @@ describe("DiscoveryPage", () => {
         fireEvent.click(screen.getByRole("tab", {name: "Discovered devices"}));
         const resultsPanel = screen.getByRole("tabpanel", {name: "Discovered devices"});
         const table = await within(resultsPanel).findByRole("table");
+        const results = within(resultsPanel);
+        const nextPage = results.getByRole("button", {name: "Go to next page"});
+        const addToInventory = results.getByRole("button", {name: "Add to Inventory"});
+        const controls = [
+            results.getByDataTest("sc4snmp:discovery-results-pagination"),
+            nextPage,
+            results.getByRole("combobox", {name: /Entry.*All/}),
+            results.getByRole("checkbox", {name: "Hide devices already in Inventory"}),
+            addToInventory,
+        ];
+        controls.slice(1).forEach((control, index) => {
+            expect(controls[index].compareDocumentPosition(control)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        });
+        expect(addToInventory).toHaveStyle({marginInlineStart: "auto"});
         expect(within(table).getByRole("columnheader", {name: /Last seen/})).toBeInTheDocument();
         expect(within(table).getAllByText("2001:db8::1")).toHaveLength(2);
         expect(within(table).getByText("routers")).toBeInTheDocument();
@@ -142,7 +156,7 @@ describe("DiscoveryPage", () => {
 
         fireEvent.click(within(labRow).getByRole("checkbox"));
         expect(screen.getByRole("button", {name: "Add to Inventory"})).not.toHaveAttribute("aria-disabled", "true");
-        fireEvent.click(screen.getByRole("button", {name: "Go to next page"}));
+        fireEvent.click(nextPage);
         await screen.findByText("10.0.0.1");
         expect(api.get).toHaveBeenCalledWith("/discovery/results/2/20", {params: {entry: "", hideConfigured: false}});
         expect(screen.getByRole("button", {name: "Add to Inventory"})).toHaveAttribute("aria-disabled", "true");
@@ -164,6 +178,7 @@ describe("DiscoveryPage", () => {
         fireEvent.click(screen.getByRole("tab", {name: "Discovered devices"}));
 
         expect(await screen.findByText("No discovered devices are saved yet.")).toBeInTheDocument();
+        expect(screen.queryByRole("button", {name: "Go to next page"})).not.toBeInTheDocument();
     });
 
     it.each(["matchedGroup", "host"])("previews and imports the selected results in %s mode", async (mode) => {
