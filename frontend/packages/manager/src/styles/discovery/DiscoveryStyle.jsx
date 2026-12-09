@@ -10,11 +10,6 @@ export const ResultsToolbar = styled(Pagination)`
     flex-wrap: wrap;
     gap: ${variables.spacingSmall};
     margin-top: ${variables.spacingSmall};
-
-    & > button {
-        flex-shrink: 0;
-        margin-inline-start: auto;
-    }
 `;
 
 export const ResultsControls = styled.div`
@@ -23,6 +18,11 @@ export const ResultsControls = styled.div`
     flex-wrap: wrap;
     gap: ${variables.spacingSmall};
     min-width: 0;
+`;
+
+export const ResultsActions = styled(ResultsControls)`
+    justify-content: flex-end;
+    margin-inline-start: auto;
 `;
 
 export const DeviceRulesTableContainer = styled.div`

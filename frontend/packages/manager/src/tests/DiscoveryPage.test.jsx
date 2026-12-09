@@ -136,15 +136,16 @@ describe("DiscoveryPage", () => {
         const addToInventory = results.getByRole("button", {name: "Add to Inventory"});
         const controls = [
             results.getByDataTest("sc4snmp:discovery-results-pagination"),
-            nextPage,
             results.getByRole("combobox", {name: /Entry.*All/}),
             results.getByRole("checkbox", {name: "Hide devices already in Inventory"}),
             addToInventory,
+            nextPage,
         ];
         controls.slice(1).forEach((control, index) => {
             expect(controls[index].compareDocumentPosition(control)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
         });
-        expect(addToInventory).toHaveStyle({marginInlineStart: "auto"});
+        expect(addToInventory.parentElement).toContainElement(nextPage);
+        expect(addToInventory.parentElement).toHaveStyle({marginInlineStart: "auto"});
         expect(within(table).getByRole("columnheader", {name: /Last seen/})).toBeInTheDocument();
         expect(within(table).getAllByText("2001:db8::1")).toHaveLength(2);
         expect(within(table).getByText("routers")).toBeInTheDocument();
@@ -179,6 +180,8 @@ describe("DiscoveryPage", () => {
 
         expect(await screen.findByText("No discovered devices are saved yet.")).toBeInTheDocument();
         expect(screen.queryByRole("button", {name: "Go to next page"})).not.toBeInTheDocument();
+        expect(screen.getByRole("button", {name: "Add to Inventory"}).parentElement)
+            .toHaveStyle({marginInlineStart: "auto"});
     });
 
     it.each(["matchedGroup", "host"])("previews and imports the selected results in %s mode", async (mode) => {

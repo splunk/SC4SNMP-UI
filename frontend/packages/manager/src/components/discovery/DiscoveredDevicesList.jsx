@@ -11,7 +11,7 @@ import { useGroupContext } from '../../store/group-contxt';
 import { useInventoryContext } from '../../store/inventory-contxt';
 import { useMenuHeaderContxt } from '../../store/menu-header-contxt';
 import { StyledFramedTable } from '../../styles/common/ListStyles';
-import { ResultsControls, ResultsToolbar } from '../../styles/discovery/DiscoveryStyle';
+import { ResultsActions, ResultsControls, ResultsToolbar } from '../../styles/discovery/DiscoveryStyle';
 import AddDiscoveredDevicesModal from './AddDiscoveredDevicesModal';
 
 const pageSizes = [10, 20, 50, 100];
@@ -145,16 +145,6 @@ function DiscoveredDevicesList({ enabled = null }) {
                     >
                         {pageSizes.map((size) => <Select.Option key={size} label={String(size)} value={size} />)}
                     </Select>
-                    <Paginator
-                        aria-label="Discovered devices pages"
-                        current={results.page}
-                        totalPages={results.pages}
-                        alwaysShowLastPageLink
-                        onChange={(event, { page: nextPage }) => {
-                            setPage(nextPage);
-                            clearSelection();
-                        }}
-                    />
                     <Select
                         data-test="sc4snmp:discovery-results-entry"
                         prefixLabel="Entry"
@@ -177,13 +167,25 @@ function DiscoveredDevicesList({ enabled = null }) {
                         Hide devices already in Inventory
                     </Checkbox>
                 </ResultsControls>
-                <Button
-                    appearance="primary"
-                    label="Add to Inventory"
-                    disabled={loading || Boolean(resultsError) || selectedRows.length === 0}
-                    elementRef={importButtonRef}
-                    onClick={() => setImportRows(selectedRows)}
-                />
+                <ResultsActions>
+                    <Button
+                        appearance="primary"
+                        label="Add to Inventory"
+                        disabled={loading || Boolean(resultsError) || selectedRows.length === 0}
+                        elementRef={importButtonRef}
+                        onClick={() => setImportRows(selectedRows)}
+                    />
+                    <Paginator
+                        aria-label="Discovered devices pages"
+                        current={results.page}
+                        totalPages={results.pages}
+                        alwaysShowLastPageLink
+                        onChange={(event, { page: nextPage }) => {
+                            setPage(nextPage);
+                            clearSelection();
+                        }}
+                    />
+                </ResultsActions>
             </ResultsToolbar>
             {entriesError && <Message appearance="fill" type="error">{entriesError}</Message>}
             {resultsError && <Message appearance="fill" type="error">{resultsError}</Message>}
