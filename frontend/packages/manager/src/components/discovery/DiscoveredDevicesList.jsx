@@ -160,20 +160,6 @@ function DiscoveredDevicesList({ enabled = null }) {
                         {pageSizes.map((size) => <Select.Option key={size} label={String(size)} value={size} />)}
                     </Select>
                 </ResultsControls>
-                <Checkbox checked={hideConfigured} onChange={(event, { checked }) => {
-                    setHideConfigured(checked);
-                    setPage(1);
-                    clearSelection();
-                }}>
-                    Hide devices already in Inventory
-                </Checkbox>
-                <Button
-                    appearance="primary"
-                    label="Add to Inventory"
-                    disabled={loading || Boolean(resultsError) || selectedRows.length === 0}
-                    elementRef={importButtonRef}
-                    onClick={() => setImportRows(selectedRows)}
-                />
                 <Paginator
                     aria-label="Discovered devices pages"
                     current={results.page}
@@ -184,6 +170,22 @@ function DiscoveredDevicesList({ enabled = null }) {
                         clearSelection();
                     }}
                 />
+                <ResultsControls>
+                    <Checkbox checked={hideConfigured} onChange={(event, { checked }) => {
+                        setHideConfigured(checked);
+                        setPage(1);
+                        clearSelection();
+                    }}>
+                        Hide devices already in Inventory
+                    </Checkbox>
+                    <Button
+                        appearance="primary"
+                        label="Add to Inventory"
+                        disabled={loading || Boolean(resultsError) || selectedRows.length === 0}
+                        elementRef={importButtonRef}
+                        onClick={() => setImportRows(selectedRows)}
+                    />
+                </ResultsControls>
             </ResultsToolbar>
             {entriesError && <Message appearance="fill" type="error">{entriesError}</Message>}
             {resultsError && <Message appearance="fill" type="error">{resultsError}</Message>}
