@@ -73,6 +73,15 @@ def test_get_list_converts_documents_to_ui_format(client, collections):
     cursor.sort.return_value.skip.assert_called_once_with(0)
 
 
+@pytest.mark.parametrize("page, status", [
+    ("0/20", 400), ("1/0", 400), ("1/101", 400), ("9223372036854775809/1", 400),
+    ("-1/20", 404), ("not-a-page/20", 404),
+])
+def test_discovery_entries_reject_invalid_pagination_without_querying(client, collections, page, status):
+    assert client.get(f"/discovery/{page}").status_code == status
+    collections.find.assert_not_called()
+
+
 @pytest.mark.parametrize("entry, query", [("", {}), ("retired-lan", {"key": "retired-lan"})])
 def test_results_count_accepts_an_entry_filter(client, collections, entry, query):
     collections.count_documents.return_value = 3
@@ -103,15 +112,16 @@ def test_results_list_paginates_distinct_sightings_and_serializes_last_seen(clie
         {**document, "last_seen": last_seen, "scan_id": "internal"},
         {**document, "_id": "second-sighting", "group": "lab", "last_seen": last_seen},
     ]
-    collections.find.return_value = cursor
+    collections.find.side_effect = lambda collection, *args: cursor if collection.name == "discovered_devices" else []
 
     response = client.get("/discovery/results/2/10", query_string={"entry": "retired-lan"})
 
     assert response.status_code == 200
     assert response.cache_control.no_store
     assert response.json == [
-        {**document, "lastSeen": "2026-11-26T12:30:00+00:00"},
-        {**document, "_id": "second-sighting", "group": "lab", "lastSeen": "2026-11-26T12:30:00+00:00"},
+        {**document, "lastSeen": "2026-11-26T12:30:00+00:00", "configured": False, "matchedGroupActive": False},
+        {**document, "_id": "second-sighting", "group": "lab", "lastSeen": "2026-11-26T12:30:00+00:00",
+         "configured": False, "matchedGroupActive": False},
     ]
     collection, query, projection = collections.find.call_args.args
     assert collection.name == "discovered_devices"

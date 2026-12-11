@@ -5,11 +5,13 @@ from SC4SNMP_UI_backend import mongo_client
 from SC4SNMP_UI_backend.apply_changes.tasks import run_job, get_job_config
 from SC4SNMP_UI_backend.common.change_tracking import get_job_state, set_job_state, mark_applied
 from SC4SNMP_UI_backend.common.discovery_config import consume_discovery_snapshot
+from SC4SNMP_UI_backend.common.yaml_files import dump_yaml_atomically, values_files_lock
 from SC4SNMP_UI_backend.apply_changes.kubernetes_job import create_job
 from kubernetes.client import ApiException
 import datetime
 import os
 from collections.abc import MutableMapping
+from pathlib import Path
 
 
 CHANGES_INTERVAL_SECONDS = 300
@@ -77,16 +79,14 @@ class SaveConfigToFileHandler(AbstractHandler):
             - MongoToYamlDictConversion: implementation of this abstract class
             - TempFileHandling: implementation of this abstract class
         """
+        with values_files_lock(VALUES_DIRECTORY):
+            self._save(request)
+        return super().handle(request.get("next", {}))
 
+    def _save(self, request):
         yaml = ruamel.yaml.YAML()
-        values_file_resolved = True
-        values_file_path = os.path.join(VALUES_DIRECTORY, VALUES_FILE)
-
-        if len(VALUES_FILE) == 0 or (VALUES_FILE.split(".")[1] != "yaml" and VALUES_FILE.split(".")[1] != "yml") or \
-                not os.path.exists(os.path.join(VALUES_DIRECTORY, VALUES_FILE)):
-            # If VALUES_FILE can't be found or wasn't provided, it won't be updated. In this case separate files
-            # with configuration of specific section will be saved in the hosts machine.
-            values_file_resolved = False
+        values_file_path = Path(VALUES_DIRECTORY) / VALUES_FILE
+        values_file_resolved = values_file_path.suffix in (".yaml", ".yml") and values_file_path.is_file()
         values = {}
         if values_file_resolved:
             try:
@@ -132,13 +132,7 @@ class SaveConfigToFileHandler(AbstractHandler):
             sub_dict[values_keys[-1]] = parsed_values
 
         if values_file_resolved:
-            with open(values_file_path, "w") as file:
-                yaml.dump(values, file)
-
-        next_chain_request = {}
-        if "next" in request:
-            next_chain_request = request["next"]
-        return super().handle(next_chain_request)
+            dump_yaml_atomically(yaml, values_file_path, values)
 
 
 class CheckJobHandler(AbstractHandler):

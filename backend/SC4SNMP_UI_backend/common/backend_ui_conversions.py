@@ -1,4 +1,5 @@
 from abc import abstractmethod
+from ipaddress import ip_address
 import re
 
 
@@ -26,6 +27,14 @@ def get_group_or_profile_name_from_backend(document: dict):
         if key != "_id":
             group_or_profile_name = key
     return group_or_profile_name
+
+
+def canonical_inventory_address(address):
+    """Canonicalize IP literals while preserving hostnames and group names."""
+    try:
+        return str(ip_address(address))
+    except ValueError:
+        return address
 
 
 class Conversion:
@@ -253,7 +262,7 @@ class GroupDeviceConversion(Conversion):
 
     def ui2backend(self, document: dict, **kwargs):
         result = {
-            "address": document["address"]
+            "address": canonical_inventory_address(document["address"])
         }
         for backend_key in self.optional_fields:
             ui_key = snake_case2camel_case(backend_key)
@@ -278,7 +287,7 @@ class InventoryConversion(Conversion):
                 if i < len(document['profiles'])-1:
                     profiles += ";"
             result = {
-                'address': document['address'],
+                'address': canonical_inventory_address(document['address']),
                 'port': 161 if _port_is_blank(port) else int(port),
                 'version': document['version'],
                 'community': document['community'],
@@ -318,6 +327,22 @@ class InventoryConversion(Conversion):
             'maxOidToProcess': '' if document.get('max_oid_to_process') is None else document['max_oid_to_process']
         }
         return result
+
+
+def normalize_discovery_defaults(document):
+    """Use the connector's effective settings for legacy drafts and backups."""
+    port = document.get("port")
+    frequency = document.get("frequency")
+    retention = document.get("delete_already_discovered")
+    return {
+        **document,
+        "version": document.get("version") or "2c",
+        "port": 161 if port is None else int(port),
+        "frequency": 86400 if frequency is None else max(21600, int(frequency)),
+        "delete_already_discovered": retention is True or (
+            isinstance(retention, str) and retention.strip().lower() in ("true", "t", "yes", "y", "1", "on")
+        ),
+    }
 
 
 class DiscoveryConversion(Conversion):
@@ -393,16 +418,17 @@ class DiscoveryConversion(Conversion):
         }
 
     def backend2ui(self, document: dict, **kwargs):
+        document = normalize_discovery_defaults(document)
         return {
             "_id": str(document["_id"]),
             "name": document["name"],
             "networkAddress": document["network_address"],
-            "version": document.get("version", "2c"),
-            "port": str(document.get("port", 161)),
+            "version": document["version"],
+            "port": str(document["port"]),
             "community": document.get("community") or "",
             "secret": document.get("secret") or "",
             "securityEngine": document.get("security_engine") or "",
-            "frequency": str(document.get("frequency", 86400)),
-            "deleteAlreadyDiscovered": document.get("delete_already_discovered", False),
+            "frequency": str(document["frequency"]),
+            "deleteAlreadyDiscovered": document["delete_already_discovered"],
             "deviceRules": document.get("device_rules") or [],
         }

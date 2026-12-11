@@ -17,6 +17,12 @@ export const ResultsControls = styled.div`
     align-items: center;
     flex-wrap: wrap;
     gap: ${variables.spacingSmall};
+    min-width: 0;
+`;
+
+export const ResultsActions = styled(ResultsControls)`
+    justify-content: flex-end;
+    margin-inline-start: auto;
 `;
 
 export const DeviceRulesTableContainer = styled.div`

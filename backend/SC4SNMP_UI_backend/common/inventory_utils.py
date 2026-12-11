@@ -3,7 +3,9 @@ from SC4SNMP_UI_backend import mongo_client
 from enum import Enum
 from typing import Callable
 from bson import ObjectId
-from SC4SNMP_UI_backend.common.backend_ui_conversions import InventoryConversion, get_group_or_profile_name_from_backend
+from SC4SNMP_UI_backend.common.backend_ui_conversions import (
+    InventoryConversion, canonical_inventory_address, get_group_or_profile_name_from_backend,
+)
 from SC4SNMP_UI_backend.common.mongo_utils import run_write
 
 mongo_groups = mongo_client.sc4snmp.groups_ui
@@ -70,7 +72,7 @@ class HandleNewDevice:
 
     def _is_host_in_group(self, address, port, session=None) -> (bool, str, str):
         find_kwargs = {"session": session} if session is not None else {}
-        groups_from_inventory = list(self._mongo_inventory.find({"address": {"$regex": "^[a-zA-Z].*"}, "delete": False}, **find_kwargs))
+        groups_from_inventory = list(self._mongo_inventory.find({"address": {"$regex": "^[a-zA-Z_-].*"}, "delete": False}, **find_kwargs))
         break_occurred = False
 
         host_in_group = False
@@ -86,8 +88,8 @@ class HandleNewDevice:
             if len(group) > 0:
                 group = group[0]
                 for i, device in enumerate(group[group_config_name]):
-                    device_port = device.get("port", group_port)
-                    if device["address"] == address and int(device_port) == int(port):
+                    device_port = device.get("port") or group_port or 161
+                    if canonical_inventory_address(device["address"]) == address and int(device_port) == int(port):
                         host_in_group = True
                         group_id = str(group["_id"])
                         device_id = i
@@ -121,11 +123,11 @@ class HandleNewDevice:
 
         return host_configured, deleted_inventory_record, host_configuration, existing_id_string, group_name
 
-    def add_single_host(self, address, port, device_object=None, add: bool=True, session=None):
+    def add_single_host(self, address, port, device_object=None, add: bool=True, session=None, *, reactivate=False):
         host_configured, deleted_inventory_record, host_configuration, existing_id_string, group_name = \
             self._is_host_configured(address, port, session=session)
         find_kwargs = {"session": session} if session is not None else {}
-        groups = list(mongo_groups.find({address: {"$exists": True}}, **find_kwargs))
+        groups = list(self._mongo_groups.find({address: {"$exists": True}}, **find_kwargs))
         if host_configured:
             host_location_message = "in the inventory" if host_configuration == HostConfiguration.SINGLE else \
                 f"in group {group_name}"
@@ -136,9 +138,14 @@ class HandleNewDevice:
             host_added = False
         else:
             if add and device_object is not None:
-                self._mongo_inventory.insert_one(device_object)
-                if len(deleted_inventory_record) > 0:
-                    self._mongo_inventory.delete_one({"_id": deleted_inventory_record[0]["_id"]})
+                if reactivate and deleted_inventory_record:
+                    self._mongo_inventory.replace_one(
+                        {"_id": deleted_inventory_record[0]["_id"]}, device_object, **find_kwargs
+                    )
+                else:
+                    self._mongo_inventory.insert_one(device_object, **find_kwargs)
+                    if deleted_inventory_record:
+                        self._mongo_inventory.delete_one({"_id": deleted_inventory_record[0]["_id"]}, **find_kwargs)
             message = None
             host_added = True
         return host_added, message
@@ -197,7 +204,7 @@ class HandleNewDevice:
             self._mongo_groups.update_one({"_id": group_id}, new_values)
         return host_added, message
 
-    def add_group_hosts_bulk(self, group_name: str, group_id: ObjectId, device_objects: list):
+    def add_group_hosts_bulk(self, group_name: str, group_id: ObjectId, device_objects: list, *, require_active=False):
         """
         Adds multiple devices to a group in a single atomic write, instead of looping
         add_group_host per device (which would mean N reads + N writes with no
@@ -224,7 +231,14 @@ class HandleNewDevice:
             group_from_inventory = list(
                 self._mongo_inventory.find({"address": group_name, "delete": False}, session=session)
             )
-            grp = list(self._mongo_groups.find({"_id": group_id}, {"_id": 0}, session=session))[0]
+            groups = list(self._mongo_groups.find({"_id": group_id}, {"_id": 0}, session=session))
+            if require_active and (not group_from_inventory or not groups or group_name not in groups[0]):
+                return [
+                    {"address": device["address"], "port": device.get("port"), "added": False,
+                     "message": "The matched group is no longer active in Inventory."}
+                    for device in device_objects
+                ]
+            grp = groups[0]
             in_inventory = len(group_from_inventory) > 0
 
             seen_in_batch = set()
@@ -236,7 +250,7 @@ class HandleNewDevice:
                 port = str(device_object.get("port", ""))
 
                 if in_inventory:
-                    device_port = port if len(port) > 0 else str(group_from_inventory[0]["port"])
+                    device_port = port or str(group_from_inventory[0]["port"] or 161)
                     batch_key = f"{address}:{device_port}"
                     if batch_key in seen_in_batch:
                         host_added, message = False, \
@@ -297,6 +311,10 @@ class HandleNewDevice:
                     message = f"Host {address}:{port} already exists in group {group_name}. Record was not edited."
                     host_edited = False
         if host_edited:
+            previous = group[group_name][int(device_id)]
+            if previous.get("security_engine") == "" and device_object.get("version") == "3":
+                # Preserve an explicit runtime lookup override when the editor leaves it blank.
+                device_object.setdefault("security_engine", "")
             group[group_name][int(device_id)] = device_object
             new_values = {"$set": group}
             mongo_groups.update_one({"_id": ObjectId(group_id)}, new_values)

@@ -9,7 +9,7 @@ const isIPv4 = (address) => {
 };
 
 // IPv6 with optional "::" compression and an optional embedded IPv4 tail (e.g. ::ffff:192.0.2.1).
-const isIPv6 = (address) => {
+export const isIPv6 = (address) => {
     if (!address.includes(':') || !/^[0-9a-f:.]+$/i.test(address) || (address.match(/::/g) || []).length > 1) {
         return false;
     }
@@ -84,8 +84,8 @@ export const isLargeSubnet = (networkAddress, addressBudget = 1200) => {
     if ((!ipv4 && !isIPv6(address)) || hostBits < 0) {
         return false;
     }
-    const reserved = hostBits > 1 ? (ipv4 ? 2 : 1) : 0;
-    return (2 ** hostBits) - reserved > addressBudget;
+    const reservedAddresses = ipv4 ? 2 : 1;
+    return (2 ** hostBits) - (hostBits > 1 ? reservedAddresses : 0) > addressBudget;
 };
 
 export default validateDiscovery;
