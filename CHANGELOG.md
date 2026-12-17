@@ -3,9 +3,21 @@
 ## Unreleased
 
 ### Changed
-- scope **Apply changes** to the active tab. Discovery applies only Discovery settings, while Profiles, Groups, and Inventory apply their shared Inventory configuration.
-- add a Discovery tab for creating, editing, and deleting discovery networks and configuring ordered device rules.
-- store Discovery entries in MongoDB and include them in the YAML configuration save and restore flow.
+- Add a **Discovery** tab to manage scan networks, device rules, and result retention.
+- Show paginated **Discovered devices** with last-seen timestamps and filters.
+- Import selected devices as Inventory hosts or members of active matched groups.
+- Scope **Apply changes** to Discovery or the shared polling configuration.
+- Store Discovery entries in MongoDB and include them in YAML exports.
+- Restore saved configuration as drafts that require **Apply changes**.
+- Support IPv6 addresses for Inventory hosts and group members.
+- Share SNMP field validation and port defaults across Discovery, Inventory, and Groups.
+
+### Fixed
+- Use the configuration captured at Apply time for queued Discovery jobs.
+- Recover from stalled standalone Redis reads during Apply.
+- Apply group-to-host moves in one job with the updated connector.
+- Reject duplicate IPv6 addresses on the same port across equivalent spellings.
+- Refresh filtered Discovery results after an all-skipped import.
 
 ## [1.4.0]
 
