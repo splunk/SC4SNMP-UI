@@ -1,4 +1,4 @@
-import os
+from contextlib import nullcontext
 import pytest
 from argon2 import PasswordHasher
 
@@ -55,7 +55,10 @@ def app(auth_env_vars, mark_dirty):
             importlib.reload(sys.modules[mod_name])
 
     from unittest import mock
-    with mock.patch("SC4SNMP_UI_backend.wait_for_mongodb_replicaset"):
+    with (
+        mock.patch("SC4SNMP_UI_backend.wait_for_mongodb_replicaset"),
+        mock.patch("SC4SNMP_UI_backend.common.inventory_config.inventory_config_lock", side_effect=nullcontext),
+    ):
         # Do NOT mock pymongo.MongoClient. Tests rely on
         # @mock.patch("pymongo.collection.Collection.<method>") which only
         # works when `mongo_client.sc4snmp.*` returns a real Collection

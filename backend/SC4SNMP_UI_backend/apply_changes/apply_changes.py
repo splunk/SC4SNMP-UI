@@ -5,10 +5,12 @@ from SC4SNMP_UI_backend.apply_changes.handling_chain import CheckJobHandler, Sch
 from SC4SNMP_UI_backend.apply_changes.config_to_yaml_utils import ProfilesToYamlDictConversion, ProfilesTempHandling, \
     GroupsToYamlDictConversion, GroupsTempHandling, InventoryToYamlDictConversion, InventoryTempHandling, \
     DiscoveryToYamlDictConversion, DiscoveryTempHandling
+from SC4SNMP_UI_backend.common.backend_ui_conversions import normalize_discovery_defaults
 from SC4SNMP_UI_backend.common.change_tracking import JOB_TYPES, ensure_config_record, get_revisions, dirty_sections
 from SC4SNMP_UI_backend.common.discovery_config import (
     discovery_config_lock, discovery_generation, publish_discovery_snapshot, store_discovery_snapshot,
 )
+from SC4SNMP_UI_backend.common.inventory_config import inventory_config_lock
 from SC4SNMP_UI_backend.apply_changes.tasks import job_available
 
 
@@ -40,10 +42,10 @@ class ApplyChanges(metaclass=SingletonMeta):
         self.__job_chain.set_next(ScheduleHandler())
         ensure_config_record()
 
-    def apply_changes(self, section=None, *, discovery_locked=False):
+    def apply_changes(self, section=None):
         """
         Saves and applies the requested section. An explicit section can also be retried with no new edits.
-        Restore and callers without a section apply all dirty sections, or retry all available jobs when none
+        Callers without a section apply all dirty sections, or retry all available jobs when none
         of the dirty sections can be applied.
 
         :return: dictionary {job_type: (job_delay, currently_scheduled)} for the jobs that were handled and a list of
@@ -60,8 +62,11 @@ class ApplyChanges(metaclass=SingletonMeta):
             job_types = [job_type for job_type in available if job_type in dirty] or available
             skipped = [job_type for job_type in dirty if job_type not in available]
 
-        needs_lock = "discovery" in job_types and not discovery_locked
-        with discovery_config_lock() if needs_lock else nullcontext():
+        # Use the same order as Restore when both configuration domains are involved.
+        with (
+            discovery_config_lock() if "discovery" in job_types else nullcontext(),
+            inventory_config_lock() if section != "discovery" else nullcontext(),
+        ):
             return self._apply_jobs(section, job_types), skipped
 
     def _apply_jobs(self, section, job_types):
@@ -78,7 +83,9 @@ class ApplyChanges(metaclass=SingletonMeta):
         if "discovery" in job_types:
             generation = discovery_generation()
             key = "discovery.autodiscovery"
-            entries = list(mongo_discovery.find({}, {"_id": 0}))
+            entries = [
+                normalize_discovery_defaults(entry) for entry in mongo_discovery.find({}, {"_id": 0})
+            ]
             snapshot_id = store_discovery_snapshot(entries, generation, revisions["discovery"][0])
             documents_by_section[key] = entries
             yaml_sections[key] = (

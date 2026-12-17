@@ -23,6 +23,7 @@ function Header(){
     const ErrCtx = useContext(ErrorsModalContext);
     const authCtx = useContext(AuthContext);
     const [restoreOpen, setRestoreOpen] = useState(false);
+    const [restoring, setRestoring] = useState(false);
     const buttonRowRef = useRef(null);
     const [restoreButtonWidth, setRestoreButtonWidth] = useState(null);
 
@@ -87,11 +88,15 @@ function Header(){
     };
 
     const handleRestore = () => {
+        setRestoring(true);
+        setRestoreOpen(false);
         api.post("/load-config")
             .then((response) => {
                 ErrCtx.setOpen(true);
                 ErrCtx.setErrorType("info");
                 ErrCtx.setMessage(response.data.message);
+                ProfCtx.makeProfilesChange();
+                GrCtx.makeGroupsChange();
                 InvCtx.makeInventoryChange();
                 DiscoveryCtx.makeChange();
             })
@@ -99,8 +104,8 @@ function Header(){
                 ErrCtx.setOpen(true);
                 ErrCtx.setErrorType("error");
                 ErrCtx.setMessage(error.response?.data?.message || "Failed to restore configuration from section files.");
-            });
-        setRestoreOpen(false);
+            })
+            .finally(() => setRestoring(false));
     };
 
     const addButtonLabel = {
@@ -143,6 +148,7 @@ function Header(){
                                     onClick={addButtonHandler[MenuCtx.activeTabId]}
                                     style={{ fontFamily: "Proxima Nova Sbold" }}/>
                             <Button data-test="sc4snmp:apply-changes-button" label="Apply changes" onClick={handleApplyChanges}
+                                    disabled={restoring}
                                     style={{ fontFamily: "Proxima Nova Sbold", marginLeft: "8px" }}/>
                             {authCtx.authEnabled && (
                                 <Button data-test="sc4snmp:logout-button" appearance="secondary" label="Logout" onClick={handleLogout}
@@ -151,6 +157,7 @@ function Header(){
                         </div>
                         <Button data-test="sc4snmp:restore-config-button"
                                 appearance="secondary"
+                                disabled={restoring}
                                 onClick={() => setRestoreOpen(true)}
                                 label="Restore configuration"
                                 style={{ fontFamily: "Proxima Nova Sbold", width: restoreButtonWidth ?? undefined, marginTop: "8px" }}/>
