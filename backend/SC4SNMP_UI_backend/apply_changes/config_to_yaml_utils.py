@@ -2,7 +2,10 @@ from abc import abstractmethod
 import ruamel
 from ruamel.yaml.scalarstring import SingleQuotedScalarString as single_quote
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString as double_quote
-from SC4SNMP_UI_backend.common.backend_ui_conversions import get_group_or_profile_name_from_backend
+from SC4SNMP_UI_backend.common.backend_ui_conversions import (
+    get_group_or_profile_name_from_backend, normalize_discovery_defaults,
+)
+from SC4SNMP_UI_backend.common.yaml_files import dump_yaml_atomically
 from ruamel.yaml.scalarstring import LiteralScalarString as literal_string
 import os
 from flask import current_app
@@ -144,6 +147,34 @@ class InventoryToYamlDictConversion(MongoToYamlDictConversion):
         }
 
 
+class DiscoveryToYamlDictConversion(MongoToYamlDictConversion):
+    def convert(self, documents: list) -> dict:
+        result = {}
+        for document in documents:
+            document = normalize_discovery_defaults(document)
+            entry = {
+                "network_address": document["network_address"],
+                "version": single_quote(str(document["version"])),
+                "port": document["port"],
+                "frequency": document["frequency"],
+                "delete_already_discovered": document["delete_already_discovered"],
+            }
+            for key in ("community", "secret", "security_engine"):
+                value = document.get(key)
+                if value:
+                    entry[key] = single_quote(str(value))
+            rules = document.get("device_rules") or []
+            if rules:
+                entry["device_rules"] = [
+                    {"name": single_quote(rule["name"]),
+                     "patterns": single_quote(rule["patterns"]),
+                     "group": single_quote(rule["group"])}
+                    for rule in rules
+                ]
+            result[single_quote(document["name"])] = entry
+        return result
+
+
 class TempFileHandling:
     """
     After converting configurations from mongo to dictionaries ready to be dumped to yaml file, those dictionaries
@@ -155,9 +186,7 @@ class TempFileHandling:
         self._file_path = file_path
 
     def _save_temp(self, content):
-        yaml = ruamel.yaml.YAML()
-        with open(self._file_path, "w") as file:
-            yaml.dump(content, file)
+        dump_yaml_atomically(ruamel.yaml.YAML(), self._file_path, content)
 
     def _delete_temp(self):
         if os.path.exists(self._file_path):
@@ -232,3 +261,23 @@ class GroupsTempHandling(TempFileHandling):
         if delete_tmp:
             self._delete_temp()
         return literal_string(lines)
+
+
+class DiscoveryTempHandling(TempFileHandling):
+    def __init__(self, file_path: str):
+        super().__init__(file_path)
+
+    def parse_dict_to_yaml(self, document: dict, delete_tmp: bool = True):
+        """
+        discovery.autodiscovery is a mapping in values.yaml (values.schema.json declares it as an object), so,
+        unlike profiles and groups, it must not be converted to a literal string. The temporary file contains the
+        mapping itself, which is what the restore reads back.
+
+        :param document: dictionary with discovery configuration
+        :param delete_tmp: whether to delete temporary file after parsing
+        :return: parsed configuration ready to be saved to values.yaml
+        """
+        self._save_temp(document)
+        if delete_tmp:
+            self._delete_temp()
+        return document

@@ -1,6 +1,7 @@
 import styled from "styled-components";
 import ControlGroup from '@splunk/react-ui/ControlGroup';
 import Modal from '@splunk/react-ui/Modal';
+import { mixins, variables } from '@splunk/themes';
 
 
 const Pagination = styled.div`
@@ -49,4 +50,29 @@ const StyledControlGroup = styled(ControlGroup)`
     line-height: 20px;
 `;
 
-export { Pagination, StyledControlGroup, StyledModalBody, StyledModalHeader };
+const StyledFormSection = styled.div`
+    display: flex;
+    flex-direction: column;
+    gap: ${variables.spacingXSmall};
+    width: 100%;
+    max-width: 600px;
+    min-inline-size: 0;
+    margin: 0 0 12px;
+    padding: 0;
+    border: 0;
+
+    & > span,
+    & > legend {
+        ${mixins.typography('body', { color: 'active' })};
+        display: flex;
+        align-items: center;
+        min-height: 24px;
+        padding: 0;
+    }
+
+    & > legend {
+        margin-bottom: ${variables.spacingXSmall};
+    }
+`;
+
+export { Pagination, StyledControlGroup, StyledFormSection, StyledModalBody, StyledModalHeader };

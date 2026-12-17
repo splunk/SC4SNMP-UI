@@ -13,7 +13,7 @@ import validateProfiles from "../validation/ValidateProfiles";
 import {useProfilesValidationContxt} from "../../store/profiles-validation-contxt";
 import { validationMessage } from "../../styles/ValidationStyles";
 import {useErrorsModalContext} from "../../store/errors-modal-contxt";
-import { StyledControlGroup, StyledModalBody, StyledModalHeader } from "../../styles/inventory/InventoryStyle";
+import { StyledControlGroup, StyledFormSection, StyledModalBody, StyledModalHeader } from "../../styles/inventory/InventoryStyle";
 import ValidationGroup from "../validation/ValidationGroup";
 
 
@@ -139,14 +139,15 @@ function AddProfileModal() {
 
                     <Condition newSubmit={newSubmit}/>
 
-                    <StyledControlGroup label="VarBinds">
+                    <StyledFormSection as="fieldset">
+                        <legend>VarBinds</legend>
                         <ValidationGroup>
                             <VarBinds newSubmit={newSubmit}/>
                             {((ValCtx.varBindsExistErrors) ?
                             <P key={createDOMID()} style={validationMessage}>{ValCtx.varBindsExistErrors}</P>
                             : null)}
                         </ValidationGroup>
-                    </StyledControlGroup>
+                    </StyledFormSection>
 
                 </StyledModalBody>
                 <Modal.Footer>

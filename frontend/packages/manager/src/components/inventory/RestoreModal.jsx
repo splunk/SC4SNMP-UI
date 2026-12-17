@@ -36,11 +36,9 @@ function RestoreModal(props) {
                         disk?
                     </P>
                     <Message appearance="fill" type="warning">
-                        This replaces current Profiles, Groups, and Inventory with the 3
-                        configuration files on disk.
-                        Hosts no longer present in the files will be
-                        removed.
-                        Configuration from the values filename will be altered.
+                        This replaces the current drafts for Profiles, Groups, Inventory, and Discovery
+                        using the available section files. Review the restored drafts, then select
+                        Apply changes on the relevant tabs to activate them.
                     </Message>
                 </Modal.Body>
                 <Modal.Footer>

@@ -54,11 +54,12 @@ describe("BulkAddDeviceModal", () => {
 
         const addressInput = screen.getByDataTest("sc4snmp:bulk:address-input").querySelector("input");
         const communityInput = screen.getByDataTest("sc4snmp:bulk:community-input").querySelector("input");
+        const portInput = screen.getByDataTest("sc4snmp:bulk:port-input").querySelector("input");
         const submitButton = screen.getByDataTest("sc4snmp:bulk:submit-button");
 
-        // Invalid address (contains a space) and missing community for the default (v1/2c) version.
         fireEvent.change(addressInput, {target: {value: "1.2. 3.4"}})
-        fireEvent.change(communityInput, {target: {value: ""}})
+        fireEvent.change(communityInput, {target: {value: "comm,pub"}})
+        fireEvent.change(portInput, {target: {value: "1e3"}})
         await act(async () => {
             fireEvent.click(submitButton);
             await sleep(10);
@@ -66,6 +67,8 @@ describe("BulkAddDeviceModal", () => {
 
         expect(screen.queryByText("Address or host name can consist only of upper and lower english letters, " +
             "\" + \"numbers and three special characters: '-', '.' and '_'. No spaces are allowed.")).toBeInTheDocument();
+        expect(screen.getByText("Community contains unsupported characters.")).toBeInTheDocument();
+        expect(screen.getByText("Port must be an integer from 1 to 65535.")).toBeInTheDocument();
         expect(api.post).not.toHaveBeenCalled();
     })
 
@@ -75,8 +78,8 @@ describe("BulkAddDeviceModal", () => {
             failed: 1,
             results: [
                 {index: 0, address: "2.2.2.2", port: null, added: true, message: null},
-                {index: 1, address: "5.5.5.5", port: 161, added: false,
-                 message: "Host 5.5.5.5:161 already exists in the inventory. Record was not added."},
+                {index: 1, address: "5.5.5.5", port: 65535, added: false,
+                 message: "Host 5.5.5.5:65535 already exists in the inventory. Record was not added."},
             ],
         }});
         renderModal();
@@ -84,12 +87,16 @@ describe("BulkAddDeviceModal", () => {
         fireEvent.click(screen.getByDataTest("sc4snmp:bulk:add-row").querySelector('[data-test="add-row"]'));
 
         const addressInputs = screen.getAllByDataTest("sc4snmp:bulk:address-input").map((el) => el.querySelector("input"));
+        const communityInput = screen.getAllByDataTest("sc4snmp:bulk:community-input")[0].querySelector("input");
         const secretInputs = screen.getAllByDataTest("sc4snmp:bulk:secret-input").map((el) => el.querySelector("input"));
+        const portInputs = screen.getAllByDataTest("sc4snmp:bulk:port-input").map((el) => el.querySelector("input"));
 
         fireEvent.change(addressInputs[0], {target: {value: "2.2.2.2"}})
+        fireEvent.change(communityInput, {target: {value: "  comm pub "}})
         fireEvent.change(secretInputs[0], {target: {value: "snmpv3"}})
         fireEvent.change(addressInputs[1], {target: {value: "5.5.5.5"}})
         fireEvent.change(secretInputs[1], {target: {value: "snmpv3"}})
+        fireEvent.change(portInputs[1], {target: {value: "65535"}})
 
         const submitButton = screen.getByDataTest("sc4snmp:bulk:submit-button");
         await act(async () => {
@@ -99,14 +106,14 @@ describe("BulkAddDeviceModal", () => {
 
         expect(api.post).toHaveBeenCalledWith("/devices/add/bulk", expect.objectContaining({
             devices: [
-                expect.objectContaining({address: "2.2.2.2"}),
-                expect.objectContaining({address: "5.5.5.5"}),
+                expect.objectContaining({address: "2.2.2.2", port: "", version: "", community: "  comm pub "}),
+                expect.objectContaining({address: "5.5.5.5", port: "65535", version: ""}),
             ],
         }));
 
         // Only the failed row remains, with its rejection message shown inline.
         expect(screen.getAllByDataTest("sc4snmp:bulk:row")).toHaveLength(1);
-        expect(screen.queryByText("Host 5.5.5.5:161 already exists in the inventory. Record was not added.")).toBeInTheDocument();
+        expect(screen.getByText("Host 5.5.5.5:65535 already exists in the inventory. Record was not added.")).toBeInTheDocument();
         expect(screen.getByDataTest("sc4snmp:bulk:address-input").querySelector("input").value).toBe("5.5.5.5");
     })
 
