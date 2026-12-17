@@ -1,4 +1,4 @@
-name: Publish PR images
+name: ci-pr-images
 
 on:
   pull_request:
