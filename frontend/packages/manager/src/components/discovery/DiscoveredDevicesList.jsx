@@ -28,6 +28,7 @@ function DiscoveredDevicesList({ enabled = null }) {
     const [page, setPage] = useState(1);
     const [perPage, setPerPage] = useState(20);
     const [results, setResults] = useState({ rows: [], page: 1, pages: 1 });
+    const [resultsRefresh, setResultsRefresh] = useState(0);
     const [loading, setLoading] = useState(true);
     const [resultsError, setResultsError] = useState('');
     const [selectedIds, setSelectedIds] = useState(() => new Set());
@@ -82,7 +83,7 @@ function DiscoveredDevicesList({ enabled = null }) {
 
         loadResults();
         return () => { active = false; };
-    }, [entry, hideConfigured, page, perPage, groups.groupsChange, inventory.inventoryChange]);
+    }, [entry, hideConfigured, page, perPage, resultsRefresh, groups.groupsChange, inventory.inventoryChange]);
 
     const availableRows = results.rows.filter((row) => !row.configured);
     const selectedRows = availableRows.filter((row) => selectedIds.has(row._id));
@@ -106,9 +107,15 @@ function DiscoveredDevicesList({ enabled = null }) {
         }
     };
 
-    const refreshAfterImport = () => {
-        inventory.makeInventoryChange();
-        groups.makeGroupsChange();
+    const refreshAfterImport = ({ added, skipped }) => {
+        if (added > 0) {
+            inventory.makeInventoryChange();
+            groups.makeGroupsChange();
+        } else if (skipped > 0) {
+            setResultsRefresh((refresh) => refresh + 1);
+        } else {
+            return;
+        }
         clearSelection();
         setPage(results.page);
     };
@@ -250,7 +257,7 @@ function DiscoveredDevicesList({ enabled = null }) {
                     rows={importRows}
                     returnFocus={importButtonRef}
                     onClose={closeImport}
-                    onAdded={refreshAfterImport}
+                    onImportComplete={refreshAfterImport}
                     onGoToInventory={() => menu.setActiveTabId('Inventory')}
                 />
             )}

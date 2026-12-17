@@ -22,7 +22,7 @@ const defaultPolling = {
     smartProfiles: false,
 };
 
-function AddDiscoveredDevicesModal({ rows, returnFocus, onClose, onAdded, onGoToInventory }) {
+function AddDiscoveredDevicesModal({ rows, returnFocus, onClose, onImportComplete, onGoToInventory }) {
     const hasActiveGroup = rows.some((row) => row.matchedGroupActive);
     const [mode, setMode] = useState(hasActiveGroup ? 'matchedGroup' : 'host');
     const [destinationLabelId] = useState(() => createDOMID('discovery-inventory-destination'));
@@ -85,9 +85,7 @@ function AddDiscoveredDevicesModal({ rows, returnFocus, onClose, onAdded, onGoTo
                 polling: hasHosts ? polling : defaultPolling,
             });
             setOutcome(data);
-            if (data.added > 0) {
-                onAdded();
-            }
+            onImportComplete(data);
         } catch (error) {
             setSaveError(error.response?.data?.message || 'Unable to add the selected devices to Inventory.');
         } finally {
@@ -216,7 +214,7 @@ AddDiscoveredDevicesModal.propTypes = {
     })).isRequired,
     returnFocus: PropTypes.shape({ current: PropTypes.object }).isRequired,
     onClose: PropTypes.func.isRequired,
-    onAdded: PropTypes.func.isRequired,
+    onImportComplete: PropTypes.func.isRequired,
     onGoToInventory: PropTypes.func.isRequired,
 };
 

@@ -5,7 +5,9 @@ from ipaddress import ip_network
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
-from SC4SNMP_UI_backend.common.backend_ui_conversions import normalize_discovery_defaults
+from SC4SNMP_UI_backend.common.backend_ui_conversions import (
+    canonical_inventory_address, normalize_discovery_defaults,
+)
 
 
 TRUTHY_VALUES = {"t", "true", "y", "yes", "1"}
@@ -83,6 +85,7 @@ def inventory_csv_to_documents(csv_string: str) -> list:
     if not INVENTORY_CSV_REQUIRED_FIELDS.issubset(reader.fieldnames or ()):
         raise ValueError("Inventory CSV is missing required columns.")
     documents = []
+    active_endpoints = {}
     for row in reader:
         address = (row.get("address") or "").strip()
         if not address or address.startswith("#"):
@@ -96,7 +99,7 @@ def inventory_csv_to_documents(csv_string: str) -> list:
             max_oid = int(max_oid_raw) if max_oid_raw else None
         except ValueError:
             raise ValueError("Inventory ports, walk intervals, and Max OIDs must be integers.") from None
-        documents.append({
+        document = {
             "address": address,
             "port": port,
             "version": row["version"],
@@ -108,7 +111,17 @@ def inventory_csv_to_documents(csv_string: str) -> list:
             "smart_profiles": str_to_bool(row["smart_profiles"]),
             "max_oid_to_process": max_oid,
             "delete": str_to_bool(row["delete"]),
-        })
+        }
+        if not document["delete"]:
+            canonical_address = canonical_inventory_address(address)
+            endpoint = (canonical_address, port)
+            canonical_document = {**document, "address": canonical_address}
+            if endpoint in active_endpoints:
+                if active_endpoints[endpoint] != canonical_document:
+                    raise ValueError(f"Inventory CSV contains conflicting active rows for {canonical_address} on port {port}.")
+                continue
+            active_endpoints[endpoint] = canonical_document
+        documents.append(document)
     return documents
 
 

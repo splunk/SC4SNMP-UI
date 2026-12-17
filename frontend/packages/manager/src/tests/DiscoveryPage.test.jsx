@@ -311,6 +311,50 @@ describe("DiscoveryPage", () => {
         });
     });
 
+    it("refreshes the filtered results when all selected devices are already configured", async () => {
+        const sighting = {_id: "a", ip: "192.0.2.1", port: "161", key: "lab"};
+        let configured = false;
+        mockStatus(Promise.resolve({data: {enabled: true}}), (url, config) => {
+            if (url === "/discovery/results/entries") { return Promise.resolve({data: ["lab"]}); }
+            const rows = configured && config.params.hideConfigured ? [] : [{...sighting, configured}];
+            return Promise.resolve({data: url === "/discovery/results/count" ? rows.length : rows});
+        });
+        api.post.mockImplementation(() => {
+            configured = true;
+            return Promise.resolve({data: {
+                added: 0, skipped: 1, failed: 0,
+                results: [{
+                    resultId: "a", address: "192.0.2.1", port: 161, status: "skipped",
+                    message: "This device is already configured in Inventory.",
+                }],
+            }});
+        });
+
+        await act(async () => renderPage());
+        await act(async () => fireEvent.click(screen.getByRole("tab", {name: "Discovered devices"})));
+        fireEvent.click(screen.getByRole("combobox", {name: /Entry.*All/}));
+        const entry = await screen.findByRole("option", {name: "lab"});
+        await act(async () => fireEvent.click(entry));
+        await act(async () => fireEvent.click(screen.getByRole("checkbox", {name: "Hide devices already in Inventory"})));
+
+        fireEvent.click(within(screen.getByDataTest("sc4snmp:discovery-result-row")).getByRole("checkbox"));
+        fireEvent.click(screen.getByRole("button", {name: "Add to Inventory"}));
+        const dialog = within(await screen.findByRole("dialog", {name: "Add discovered devices to Inventory"}));
+        api.get.mockClear();
+
+        await act(async () => fireEvent.click(dialog.getByRole("button", {name: "Add devices"})));
+        expect(dialog.getByText("0 added, 1 skipped, 0 failed.")).toBeInTheDocument();
+        expect(dialog.queryByRole("button", {name: "Go to Inventory"})).not.toBeInTheDocument();
+        fireEvent.click(dialog.getByText("Close"));
+
+        const params = {entry: "lab", hideConfigured: true};
+        expect(api.get).toHaveBeenCalledWith("/discovery/results/count", {params});
+        expect(api.get).toHaveBeenCalledWith("/discovery/results/1/20", {params});
+        expect(screen.getByText("No unconfigured devices match this filter.")).toBeInTheDocument();
+        expect(screen.queryByText(sighting.ip)).not.toBeInTheDocument();
+        expect(screen.getByRole("button", {name: "Add to Inventory"})).toHaveAttribute("aria-disabled", "true");
+    });
+
     it("switches to Discovery entries and opens the add form from Discovered devices", async () => {
         mockStatus(Promise.resolve({data: {enabled: true}}), (url) => (
             Promise.resolve({data: url === "/discovery/results/count" ? 0 : []})

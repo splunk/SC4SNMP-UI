@@ -1,5 +1,7 @@
+import re
 from unittest import mock
 from unittest.mock import call, Mock
+
 from bson import ObjectId
 import pytest
 
@@ -57,6 +59,68 @@ def test_add_host_with_blank_port_defaults_to_161(client, port):
     assert response.json == "success"
     find.assert_any_call({"address": ui_inventory_new()["address"], "port": 161, "delete": False})
     insert.assert_called_once_with(backend_inventory_new())
+
+
+@pytest.mark.parametrize(("port", "status"), [("161", 400), ("1161", 200)])
+def test_add_host_checks_legacy_ipv6_addresses_by_address_and_port(client, port, status):
+    legacy = {
+        **backend_inventory_new(), "_id": ObjectId(common_id),
+        "address": "2001:0db8:0000:0000:0000:0000:0000:0042",
+    }
+
+    def find(collection, query, **kwargs):
+        if collection.name != "inventory_ui":
+            return []
+        address = query.get("address")
+        if isinstance(address, dict):
+            matches_address = re.search(address["$regex"], legacy["address"])
+        else:
+            matches_address = address == legacy["address"]
+        if matches_address and query.get("port") == legacy["port"] and not query.get("delete"):
+            return [legacy]
+        return []
+
+    with mock.patch("pymongo.collection.Collection.find", autospec=True, side_effect=find), \
+            mock.patch("pymongo.collection.Collection.insert_one") as insert:
+        response = client.post("/inventory/add", json={
+            **ui_inventory_new(), "address": "2001:db8::42", "port": port,
+        })
+
+    assert response.status_code == status
+    if status == 400:
+        assert "already exists" in response.json["message"]
+        insert.assert_not_called()
+    else:
+        insert.assert_called_once_with({
+            **backend_inventory_new(), "address": "2001:db8::42", "port": 1161,
+        })
+
+
+def test_edit_equivalent_ipv6_address_keeps_existing_scheduler_key(client):
+    legacy = {
+        **backend_inventory_new(), "_id": ObjectId(common_id),
+        "address": "2001:0db8:0000:0000:0000:0000:0000:0042",
+    }
+
+    def find(collection, query, **kwargs):
+        if collection.name == "inventory_ui" and (
+                query.get("_id") == legacy["_id"]
+                or query.get("port") == legacy["port"] and query.get("delete") is False):
+            return [legacy]
+        return []
+
+    with mock.patch("pymongo.collection.Collection.find", autospec=True, side_effect=find), \
+            mock.patch("pymongo.collection.Collection.insert_one") as insert, \
+            mock.patch("pymongo.collection.Collection.update_one") as update:
+        response = client.post(f"/inventory/update/{common_id}", json={
+            **ui_inventory_new(), "address": "2001:db8::42", "walkInterval": 3600,
+        })
+
+    assert response.status_code == 200
+    insert.assert_not_called()
+    update.assert_called_once_with({"_id": legacy["_id"]}, {"$set": {
+        **backend_inventory_new(), "address": legacy["address"], "walk_interval": 3600,
+    }})
 
 
 backend_inventory_new_host_name  = lambda : {

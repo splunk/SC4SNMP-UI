@@ -61,6 +61,7 @@ def update_profiles_in_inventory(profile_to_search: str, process_record: Callabl
         index_to_update = record_updated["profiles"].index(profile_to_search)
         record_updated = process_record(index_to_update, record_updated, kwargs)
         record_updated = inventory_conversion.ui2backend(record_updated, delete=False)
+        record_updated["address"] = record["address"]
         mongo_inventory.update_one({"_id": ObjectId(record_id)}, {"$set": record_updated})
     return inventory_records
 
@@ -101,8 +102,17 @@ class HandleNewDevice:
         return host_in_group, group_id, device_id, group_name
 
     def _is_host_configured(self, address: str, port: str, session=None):
+        address = canonical_inventory_address(address)
         find_kwargs = {"session": session} if session is not None else {}
-        existing_inventory_record = list(self._mongo_inventory.find({'address': address, 'port': int(port), "delete": False}, **find_kwargs))
+        address_query = {"$regex": ":"} if ":" in address else address
+        existing_inventory_record = [
+            record for record in self._mongo_inventory.find(
+                {"address": address_query, "port": int(port), "delete": False}, **find_kwargs
+            )
+            if canonical_inventory_address(record["address"]) == address
+        ]
+        # Only consume tombstones for the same scheduler key. Other IPv6 spellings
+        # may still have schedules that the connector needs to remove.
         deleted_inventory_record = list(self._mongo_inventory.find({'address': address, 'port': int(port), "delete": True}, **find_kwargs))
 
         host_configured = False
@@ -160,7 +170,9 @@ class HandleNewDevice:
             if edit and device_object is not None:
                 host_id = ObjectId(host_id)
                 previous_device_object = list(self._mongo_inventory.find({"_id": host_id}))[0]
-                if int(port) != int(previous_device_object["port"]) or address != previous_device_object["address"]:
+                previous_address = previous_device_object["address"]
+                previous_endpoint = (canonical_inventory_address(previous_address), int(previous_device_object["port"]))
+                if (canonical_inventory_address(address), int(port)) != previous_endpoint:
                     host_added, add_message = self.add_single_host(address, port, device_object, True)
                     if not host_added:
                         host_edited = False
@@ -170,8 +182,10 @@ class HandleNewDevice:
                         message = "Address or port was edited which resulted in deleting the old device and creating " \
                                   "the new one at the end of the list."
                 else:
-                    self._mongo_inventory.update_one({"_id": host_id}, {"$set": device_object})
-                    if len(deleted_inventory_record) > 0:
+                    # Alternate IPv6 spellings are the same edit, so keep the existing scheduler key.
+                    updated = {**device_object, "address": previous_address}
+                    self._mongo_inventory.update_one({"_id": host_id}, {"$set": updated})
+                    if address == previous_address and deleted_inventory_record:
                         self._mongo_inventory.delete_one({"_id": deleted_inventory_record[0]["_id"]})
         else:
             host_location_message = "in the inventory" if host_configuration == HostConfiguration.SINGLE else \
@@ -195,7 +209,7 @@ class HandleNewDevice:
             message = None
             for device in group[group_name]:
                 old_device_port = device.get('port', -1)
-                if device["address"] == address and old_device_port == new_device_port:
+                if canonical_inventory_address(device["address"]) == address and old_device_port == new_device_port:
                     message = f"Host {address}:{port} already exists in group {group_name}. Record was not added."
                     host_added = False
         if host_added:
@@ -267,7 +281,7 @@ class HandleNewDevice:
                         host_added, message = True, None
                         for existing_device in grp[group_name]:
                             old_device_port = existing_device.get('port', -1)
-                            if existing_device["address"] == address and old_device_port == new_device_port:
+                            if canonical_inventory_address(existing_device["address"]) == address and old_device_port == new_device_port:
                                 host_added = False
                                 message = f"Host {address}:{port} already exists in group {group_name}. Record was not added."
                                 break
@@ -307,11 +321,14 @@ class HandleNewDevice:
             for i, device in enumerate(group[group_name]):
                 old_device_port = device.get('port', -1)
                 old_device_id = f"{i}"
-                if device["address"] == address and old_device_port == new_device_port and old_device_id != device_id:
+                if (canonical_inventory_address(device["address"]) == address
+                        and old_device_port == new_device_port and old_device_id != device_id):
                     message = f"Host {address}:{port} already exists in group {group_name}. Record was not edited."
                     host_edited = False
         if host_edited:
             previous = group[group_name][int(device_id)]
+            if canonical_inventory_address(previous["address"]) == address:
+                device_object["address"] = previous["address"]
             if previous.get("security_engine") == "" and device_object.get("version") == "3":
                 # Preserve an explicit runtime lookup override when the editor leaves it blank.
                 device_object.setdefault("security_engine", "")
@@ -337,7 +354,7 @@ class HandleNewDevice:
             devices_in_group = dict()
             for i, device in enumerate(group[group_name]):
                 device_port = str(device.get("port", group_port))
-                address = device["address"]
+                address = canonical_inventory_address(device["address"])
                 device_added, message = self.add_single_host(address, device_port, add=False)
                 if not device_added:
                     group_added = False

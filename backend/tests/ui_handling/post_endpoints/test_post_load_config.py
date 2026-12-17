@@ -148,6 +148,48 @@ def test_load_config_marks_missing_hosts_for_removal_on_next_apply(client, resto
     mark_dirty.assert_called_once_with("inventory")
 
 
+def test_restore_normalizes_new_ipv6_hosts_and_keeps_existing_scheduler_keys(client, restore_directory):
+    existing_address = "2001:0db8:0:0:0:0:0:42"
+    deletion_address = "2001:0db8:0:0:0:0:0:44"
+    existing = {"_id": ObjectId(), "address": existing_address, "port": 161, "delete": False}
+    (restore_directory / f"{TMP_FILE_PREFIX}poller_inventory.yaml").write_text(
+        "inventory: |-\n"
+        "  address,port,version,community,secret,security_engine,walk_interval,profiles,smart_profiles,delete\n"
+        "  2001:db8::42,161,3,,test-secret,,3600,small_walk,false,false\n"
+        "  2001:0db8:0:0:0:0:0:43,161,3,,test-secret,,3600,small_walk,false,false\n"
+        "  2001:db8::43,161,3,,test-secret,,3600,small_walk,false,false\n"
+        f"  {deletion_address},161,3,,test-secret,,3600,small_walk,false,true\n"
+    )
+
+    with mock.patch("pymongo.collection.Collection.find", return_value=[existing]), \
+            mock.patch("pymongo.collection.Collection.update_one") as update:
+        response = client.post("/load-config")
+
+    assert response.status_code == 200
+    assert [item.args[0] for item in update.call_args_list] == [
+        {"address": existing_address, "port": 161},
+        {"address": "2001:db8::43", "port": 161},
+        {"address": deletion_address, "port": 161},
+    ]
+    assert [item.args[1]["$set"]["delete"] for item in update.call_args_list] == [False, False, True]
+
+
+def test_restore_rejects_conflicting_ipv6_aliases_before_writing(client, restore_directory):
+    (restore_directory / f"{TMP_FILE_PREFIX}poller_inventory.yaml").write_text(
+        "inventory: |-\n"
+        "  address,port,version,community,secret,security_engine,walk_interval,profiles,smart_profiles,delete\n"
+        "  2001:db8::42,161,3,,test-secret,,3600,small_walk,false,false\n"
+        "  2001:0db8:0:0:0:0:0:42,161,3,,test-secret,,7200,small_walk,false,false\n"
+    )
+
+    with mock.patch("SC4SNMP_UI_backend.apply_changes.routes.run_write") as write:
+        response = client.post("/load-config")
+
+    assert response.status_code == 400
+    assert "conflicting active rows for 2001:db8::42 on port 161" in response.json["message"]
+    write.assert_not_called()
+
+
 def test_load_config_returns_400_when_no_section_files_present(client):
     response = client.post("/load-config")
 

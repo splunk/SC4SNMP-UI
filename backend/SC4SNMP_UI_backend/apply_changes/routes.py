@@ -21,6 +21,7 @@ from SC4SNMP_UI_backend.common.file_to_config_utils import (
     inventory_csv_to_documents,
     load_discovery_yaml_documents,
 )
+from SC4SNMP_UI_backend.common.backend_ui_conversions import canonical_inventory_address
 from SC4SNMP_UI_backend.common.mongo_utils import run_write
 from SC4SNMP_UI_backend.common.change_tracking import JOB_TYPES, mark_section_dirty
 from SC4SNMP_UI_backend.common.discovery_config import DiscoveryConfigBusy, discovery_config_lock
@@ -80,20 +81,40 @@ def _reconcile_inventory(inventory_documents, session=None):
     inventory/routes.py itself performs) so the connector loader tears down
     their RedBeat walk schedules on the next Apply Changes, rather than the
     rows just vanishing from Mongo with their schedules left orphaned in
-    Redis. Rows still present in the file are upserted by {address, port},
-    clearing any prior delete=True on rows that reappear.
+    Redis. Match active rows by normalized endpoint, keeping a matching stored
+    spelling so existing scheduler keys can be reused. Deletions keep their
+    original spelling so they can remove the corresponding scheduler keys.
     """
-    parsed_keys = {(doc["address"], doc["port"]) for doc in inventory_documents}
     existing_records = list(mongo_inventory.find({"delete": False}, session=session))
+    deletion_keys = {(doc["address"], doc["port"]) for doc in inventory_documents if doc["delete"]}
+    stored_addresses = {}
     for record in existing_records:
-        if (record["address"], record["port"]) not in parsed_keys:
+        address, port = record["address"], record["port"]
+        if (address, port) in deletion_keys:
+            continue
+        canonical_address = canonical_inventory_address(address)
+        key = (canonical_address, port)
+        if key not in stored_addresses or address == canonical_address:
+            stored_addresses[key] = address
+
+    reconciled = {}
+    for doc in inventory_documents:
+        address, port = doc["address"], doc["port"]
+        if not doc["delete"]:
+            key = (canonical_inventory_address(address), port)
+            default_address = address if key in deletion_keys else key[0]
+            address = stored_addresses.get(key, default_address)
+        reconciled[(address, port)] = {**doc, "address": address}
+
+    for record in existing_records:
+        if (record["address"], record["port"]) not in reconciled:
             mongo_inventory.update_one(
                 {"_id": record["_id"]}, {"$set": {"delete": True}}, session=session
             )
 
-    for doc in inventory_documents:
+    for (address, port), doc in reconciled.items():
         mongo_inventory.update_one(
-            {"address": doc["address"], "port": doc["port"]},
+            {"address": address, "port": port},
             {"$set": doc},
             upsert=True,
             session=session,
