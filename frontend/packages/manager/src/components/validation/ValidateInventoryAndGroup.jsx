@@ -1,3 +1,4 @@
+import { isIPv6 } from './ValidateDiscovery';
 import validateSnmpFields from './ValidateSnmpFields';
 
 const validateInventoryAndGroup = (validationObj) => {
@@ -38,15 +39,14 @@ const validateInventoryAndGroup = (validationObj) => {
 
     // Validate address
     if ("address" in validationObj){
+        const isHost = "inGroupConfig" in validationObj || validationObj.inventoryType === "Host";
         if (validationObj.address.length === 0){
-            const err = (("inGroupConfig" in validationObj || ("inventoryType" in validationObj &&
-                validationObj.inventoryType === "Host")) ? "Address or host name is required" : "Group is required")
+            const err = isHost ? "Address or host name is required" : "Group is required";
             errors.address.push(err);
             isValid = false;
-        }else if (!validationObj.address.match(/^[.a-zA-Z0-9_-]+$/)){
+        }else if (!/^[.a-zA-Z0-9_-]+$/.test(validationObj.address) && !(isHost && isIPv6(validationObj.address))){
             isValid = false;
-            errors.address.push(`${("inGroupConfig" in validationObj || ("inventoryType" in validationObj &&
-                validationObj.inventoryType === "Host")) ? "Address or host name" : "Group"} can consist only of upper and lower english letters, " +
+            errors.address.push(`${isHost ? "Address or host name" : "Group"} can consist only of upper and lower english letters, " +
             "numbers and three special characters: '-', '.' and '_'. No spaces are allowed.`);
         }
     }
@@ -71,12 +71,12 @@ const validateInventoryAndGroup = (validationObj) => {
 
     // Validate profiles
     if ("profiles" in validationObj && "initProfiles" in validationObj){
-        for (const prof of validationObj.profiles){
+        validationObj.profiles.forEach((prof) => {
             if (!validationObj.initProfiles.includes(prof)){
                 isValid = false;
                 errors.profiles.push(`${prof} is an invalid profile`);
             }
-        }
+        });
     }
 
     return [isValid, errors];

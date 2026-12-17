@@ -5,6 +5,7 @@ from SC4SNMP_UI_backend.auth.utils import login_required
 from SC4SNMP_UI_backend.common.backend_ui_conversions import InventoryConversion
 from SC4SNMP_UI_backend.common.inventory_utils import HandleNewDevice, get_inventory_type, get_inventory_types_bulk
 from SC4SNMP_UI_backend.common.change_tracking import mark_section_dirty
+from SC4SNMP_UI_backend.common.inventory_config import inventory_config_write
 
 inventory_blueprint = Blueprint('inventory_blueprint', __name__)
 
@@ -38,6 +39,7 @@ def get_inventory_count():
 
 @inventory_blueprint.route('/inventory/add', methods=['POST'])
 @login_required
+@inventory_config_write
 def add_inventory_record():
     inventory_obj = request.json
     inventory_type = inventory_obj["inventoryType"]
@@ -62,6 +64,7 @@ def add_inventory_record():
 
 @inventory_blueprint.route('/inventory/delete/<inventory_id>', methods=['POST'])
 @login_required
+@inventory_config_write
 def delete_inventory_record(inventory_id):
     mongo_inventory.update_one({"_id": ObjectId(inventory_id)}, {"$set": {"delete": True}})
     mark_section_dirty("inventory")
@@ -73,6 +76,7 @@ def delete_inventory_record(inventory_id):
 
 @inventory_blueprint.route('/inventory/update/<inventory_id>', methods=['POST'])
 @login_required
+@inventory_config_write
 def update_inventory_record(inventory_id):
     inventory_obj = request.json
     inventory_type = inventory_obj["inventoryType"]

@@ -310,7 +310,7 @@ def test_add_device_to_group_configured_in_inventory_success(m_find, m_update, c
         call({'_id': ObjectId(common_id)}, {"_id": 0}),  # call from HandleNewDevice.add_group_host
         call({'address': "2.2.2.2", 'port': 1161, "delete": False}),  # call from HandleNewDevice._is_host_configured
         call({'address': "2.2.2.2", 'port': 1161, "delete": True}),  # call from HandleNewDevice._is_host_configured
-        call({"address": {"$regex": "^[a-zA-Z].*"}, "delete": False}),  # call from HandleNewDevice._is_host_in_group
+        call({"address": {"$regex": "^[a-zA-Z_-].*"}, "delete": False}),  # call from HandleNewDevice._is_host_in_group
         call({"group_1": {"$exists": 1}}),  # call from HandleNewDevice._is_host_in_group
         call({"2.2.2.2": {"$exists": True}})   # call from HandleNewDevice.add_single_host
     ]
@@ -474,7 +474,7 @@ def test_update_device_from_group_configured_in_inventory_success(m_find, m_upda
         call({'_id': ObjectId(common_id)}),  # call from HandleNewDevice.edit_group_host
         call({'address': "2.2.2.3", 'port': 1161, "delete": False}),  # call from HandleNewDevice._is_host_configured
         call({'address': "2.2.2.3", 'port': 1161, "delete": True}),  # call from HandleNewDevice._is_host_configured
-        call({"address": {"$regex": "^[a-zA-Z].*"}, "delete": False}),  # call from HandleNewDevice._is_host_in_group
+        call({"address": {"$regex": "^[a-zA-Z_-].*"}, "delete": False}),  # call from HandleNewDevice._is_host_in_group
         call({"group_1": {"$exists": 1}})  # call from HandleNewDevice._is_host_in_group
     ]
     m_update.return_value = None
@@ -562,7 +562,7 @@ def test_update_device_from_group_configured_in_inventory_failed(m_find, m_updat
         call({'_id': ObjectId(common_id)}),  # call from HandleNewDevice.edit_group_host
         call({'address': "5.5.5.5", 'port': 161, "delete": False}),  # call from HandleNewDevice._is_host_configured
         call({'address': "5.5.5.5", 'port': 161, "delete": True}),  # call from HandleNewDevice._is_host_configured
-        call({"address": {"$regex": "^[a-zA-Z].*"}, "delete": False}),  # call from HandleNewDevice._is_host_in_group
+        call({"address": {"$regex": "^[a-zA-Z_-].*"}, "delete": False}),  # call from HandleNewDevice._is_host_in_group
         call({"group_2": {"$exists": 1}})  # call from HandleNewDevice._is_host_in_group
     ]
 
@@ -708,7 +708,7 @@ def test_add_devices_to_group_bulk_configured_in_inventory_partial_success(m_fin
         call({'_id': ObjectId(common_id)}, {"_id": 0}, session=None),
         call({'address': "2.2.2.2", 'port': 1161, "delete": False}),
         call({'address': "2.2.2.2", 'port': 1161, "delete": True}),
-        call({"address": {"$regex": "^[a-zA-Z].*"}, "delete": False}),
+        call({"address": {"$regex": "^[a-zA-Z_-].*"}, "delete": False}),
         call({"group_1": {"$exists": 1}}),
         call({"2.2.2.2": {"$exists": True}}),
         call({'address': "5.5.5.5", 'port': 161, "delete": False}),

@@ -5,6 +5,7 @@ from SC4SNMP_UI_backend.auth.utils import login_required
 from SC4SNMP_UI_backend.common.backend_ui_conversions import ProfileConversion, get_group_or_profile_name_from_backend
 from SC4SNMP_UI_backend.common.inventory_utils import update_profiles_in_inventory, profile_name_regex
 from SC4SNMP_UI_backend.common.change_tracking import mark_section_dirty
+from SC4SNMP_UI_backend.common.inventory_config import inventory_config_write
 
 profiles_blueprint = Blueprint('profiles_blueprint', __name__)
 
@@ -62,6 +63,7 @@ def get_all_profiles_list():
 
 @profiles_blueprint.route('/profiles/add', methods=['POST'])
 @login_required
+@inventory_config_write
 def add_profile_record():
     profile_obj = request.json
     same_name_profiles = list(mongo_profiles.find({f"{profile_obj['profileName']}": {"$exists": True}}))
@@ -77,6 +79,7 @@ def add_profile_record():
 
 @profiles_blueprint.route('/profiles/delete/<profile_id>', methods=['POST'])
 @login_required
+@inventory_config_write
 def delete_profile_record(profile_id):
     profile = list(mongo_profiles.find({'_id': ObjectId(profile_id)}, {"_id": 0}))[0]
     profile_name = list(profile.keys())[0]
@@ -98,6 +101,7 @@ def delete_profile_record(profile_id):
 
 @profiles_blueprint.route('/profiles/update/<profile_id>', methods=['POST'])
 @login_required
+@inventory_config_write
 def update_profile_record(profile_id):
     profile_obj = request.json
     new_profile_name = profile_obj['profileName']
