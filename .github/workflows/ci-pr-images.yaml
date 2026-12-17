@@ -1,0 +1,95 @@
+name: ci-pr-images
+
+on:
+  pull_request:
+    branches: [main, develop, next]
+    types: [opened, reopened, synchronize]
+
+env:
+  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  PR_NUMBER: ${{ github.event.pull_request.number }}
+
+jobs:
+  check-marker:
+    name: Check PR head commit for build marker
+    if: >-
+      github.repository == 'splunk/SC4SNMP-UI' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      requested: ${{ steps.marker.outputs.requested }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PR_HEAD_SHA }}
+          persist-credentials: false
+
+      - name: Check for [release-pr]
+        id: marker
+        shell: bash
+        run: |
+          commit_message=$(git log -1 --format=%B)
+          if [[ "$commit_message" == *"[release-pr]"* ]]; then
+            echo "requested=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish-images:
+    name: Publish frontend and backend images
+    needs: check-marker
+    if: needs.check-marker.outputs.requested == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: publish-ui-images-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    env:
+      FRONTEND_IMAGE: ghcr.io/splunk/sc4snmp-ui/frontend/container:pr-${{ github.event.pull_request.number }}
+      BACKEND_IMAGE: ghcr.io/splunk/sc4snmp-ui/backend/container:pr-${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PR_HEAD_SHA }}
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: frontend
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.FRONTEND_IMAGE }}
+          labels: org.opencontainers.image.revision=${{ env.PR_HEAD_SHA }}
+
+      - name: Build backend image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: backend
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.BACKEND_IMAGE }}
+          labels: org.opencontainers.image.revision=${{ env.PR_HEAD_SHA }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push both images if this is still the PR head
+        shell: bash
+        run: |
+          current_head=$(git ls-remote --exit-code origin "refs/pull/$PR_NUMBER/head" | cut -f1)
+          if [[ "$current_head" != "$PR_HEAD_SHA" ]]; then
+            echo "::error::The PR head has moved. Refusing to replace the tags with images from $PR_HEAD_SHA."
+            exit 1
+          fi
+          docker push "$FRONTEND_IMAGE"
+          docker push "$BACKEND_IMAGE"
