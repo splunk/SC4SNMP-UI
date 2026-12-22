@@ -3223,9 +3223,9 @@
     lodash "^4.18.1"
 
 "@splunk/ui-utils@^1.14.1":
-  version "1.14.1"
-  resolved "https://registry.npmjs.org/@splunk/ui-utils/-/ui-utils-1.14.1.tgz#0862110b04155e1e2495ecab646d62e6cd2de3f9"
-  integrity sha512-sr67renHKlIPkTtNAJ1Eg3dP2+/4kQU4oK+Csuwm0aakMWtEqccODij1gLtdYXJihkNdtxfTCMqNcMwe/NN2cA==
+  version "1.16.0"
+  resolved "https://registry.yarnpkg.com/@splunk/ui-utils/-/ui-utils-1.16.0.tgz#9ee5ada2482c095e38e2195bad5a07fdc03cdeb7"
+  integrity sha512-vD4zm2F/tuQ+hGd1qlI6wiKMB4D70MtmVLuM/VxLfGy5Bzs9bI0gksE44n5o8FXQJD4gSrYBJ8izhMzhlojnTQ==
   dependencies:
     keycode "^2.1.9"
     lodash "^4.18.1"
