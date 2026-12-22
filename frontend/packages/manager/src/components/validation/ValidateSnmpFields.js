@@ -1,6 +1,6 @@
 const supportedVersions = ['1', '2c', '3'];
 
-export default function validateSnmpFields(fields, { allowInheritedVersion = false } = {}) {
+export default function validateSnmpFields(fields, { allowInheritedVersion } = {}) {
     const { version, port, community, secret, securityEngine } = fields;
     const errors = { version: [], port: [], community: [], secret: [], securityEngine: [] };
 
