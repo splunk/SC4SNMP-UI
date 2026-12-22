@@ -11,15 +11,19 @@ import AuthContext from "../../store/auth-contxt";
 import { StyledHeader, StyledHeaderLeft, StyledHeaderRight } from "../../styles/menu_header/HeaderStyle";
 import api from "../../api";
 import RestoreModal from "../inventory/RestoreModal";
+import { useDiscoveryContext } from "../../store/discovery-contxt";
+import ApplyChangesMessage from './ApplyChangesMessage';
 
 function Header(){
     const MenuCtx = useContext(MenuHeaderContxt);
     const ProfCtx = useContext(ProfileContext);
     const GrCtx = useContext(GroupContext);
     const InvCtx = useContext(InventoryContext);
+    const DiscoveryCtx = useDiscoveryContext();
     const ErrCtx = useContext(ErrorsModalContext);
     const authCtx = useContext(AuthContext);
     const [restoreOpen, setRestoreOpen] = useState(false);
+    const [restoring, setRestoring] = useState(false);
     const buttonRowRef = useRef(null);
     const [restoreButtonWidth, setRestoreButtonWidth] = useState(null);
 
@@ -55,19 +59,27 @@ function Header(){
         InvCtx.resetFormData();
     };
 
+    const handleRequestOpenDiscovery = () => {
+        DiscoveryCtx.setActiveView("entries");
+        DiscoveryCtx.resetForm();
+        DiscoveryCtx.setIsEdit(false);
+        DiscoveryCtx.setAddOpen(true);
+    };
+
     const handleApplyChanges = () => {
-        api.post("/apply-changes")
+        const section = MenuCtx.activeTabId === "Discovery" ? "discovery" : "inventory";
+        api.post("/apply-changes", null, { params: { section } })
         .then((response) => {
                 if ('message' in response.data){
                     ErrCtx.setOpen(true);
                     ErrCtx.setErrorType("info");
-                    ErrCtx.setMessage(response.data.message);
+                    ErrCtx.setMessage(<ApplyChangesMessage message={response.data.message} />);
                 }
             })
         .catch((error) => {
             ErrCtx.setOpen(true);
             ErrCtx.setErrorType("error");
-            ErrCtx.setMessage(`Error: ${  error.response.data.message}`);
+            ErrCtx.setMessage(`Error: ${error.response?.data?.message || "Unable to apply changes."}`);
             })
     };
 
@@ -76,31 +88,38 @@ function Header(){
     };
 
     const handleRestore = () => {
+        setRestoring(true);
+        setRestoreOpen(false);
         api.post("/load-config")
             .then((response) => {
                 ErrCtx.setOpen(true);
                 ErrCtx.setErrorType("info");
                 ErrCtx.setMessage(response.data.message);
+                ProfCtx.makeProfilesChange();
+                GrCtx.makeGroupsChange();
                 InvCtx.makeInventoryChange();
+                DiscoveryCtx.makeChange();
             })
             .catch((error) => {
                 ErrCtx.setOpen(true);
                 ErrCtx.setErrorType("error");
                 ErrCtx.setMessage(error.response?.data?.message || "Failed to restore configuration from section files.");
-            });
-        setRestoreOpen(false);
+            })
+            .finally(() => setRestoring(false));
     };
 
     const addButtonLabel = {
         Profiles: "Add profile",
         Groups: "Add group",
-        Inventory: "Add device/group"
+        Inventory: "Add device/group",
+        Discovery: "Add network"
     };
 
     const addButtonHandler = {
         Profiles: handleRequestOpenProfile,
         Groups: handleRequestOpenGroups,
-        Inventory: handleRequestOpenInventory
+        Inventory: handleRequestOpenInventory,
+        Discovery: handleRequestOpenDiscovery
     };
 
     return(
@@ -115,8 +134,8 @@ function Header(){
                         <span id="project-description">
                             <P>
                                 Collect SNMP data for Splunk Enterprise, Splunk Enterprise Cloud, and Splunk Infrastructure Monitoring.
-                                Make any changes to Profiles, Groups, and Inventory, then select Apply changes.
-                                You can only apply changes every 5 minutes.
+                                Select Apply changes in Discovery to apply Discovery settings. In Profiles, Groups,
+                                or Inventory, Apply changes updates their shared inventory configuration.
                             </P>
                         </span>
                     </div>
@@ -129,6 +148,7 @@ function Header(){
                                     onClick={addButtonHandler[MenuCtx.activeTabId]}
                                     style={{ fontFamily: "Proxima Nova Sbold" }}/>
                             <Button data-test="sc4snmp:apply-changes-button" label="Apply changes" onClick={handleApplyChanges}
+                                    disabled={restoring}
                                     style={{ fontFamily: "Proxima Nova Sbold", marginLeft: "8px" }}/>
                             {authCtx.authEnabled && (
                                 <Button data-test="sc4snmp:logout-button" appearance="secondary" label="Logout" onClick={handleLogout}
@@ -137,6 +157,7 @@ function Header(){
                         </div>
                         <Button data-test="sc4snmp:restore-config-button"
                                 appearance="secondary"
+                                disabled={restoring}
                                 onClick={() => setRestoreOpen(true)}
                                 label="Restore configuration"
                                 style={{ fontFamily: "Proxima Nova Sbold", width: restoreButtonWidth ?? undefined, marginTop: "8px" }}/>

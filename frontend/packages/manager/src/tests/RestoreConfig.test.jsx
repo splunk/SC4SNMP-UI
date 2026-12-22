@@ -1,4 +1,4 @@
-import React, { act } from 'react';
+import React, { act, useContext } from 'react';
 import {expect, describe, jest, it, beforeEach} from '@jest/globals';
 import {fireEvent} from '@testing-library/dom';
 import api from "../api";
@@ -11,7 +11,22 @@ import {MockErrorsContextProvider} from "./mock_context_providers/MockErrorsCont
 import {MockProfileContextProvider} from "./mock_context_providers/MockProfileContextProvider";
 import {MockGroupContextProvider} from "./mock_context_providers/MockGroupContextProvider";
 import {MockInventoryContextProvider} from "./mock_context_providers/MockInventoryContextProvider";
+import {MockDiscoveryContextProvider} from "./mock_context_providers/MockDiscoveryContextProvider";
+import DiscoveryContext from "../store/discovery-contxt";
+import GroupContext from "../store/group-contxt";
+import InventoryContext from "../store/inventory-contxt";
+import ProfileContext from "../store/profile-contxt";
 import {MenuHeaderContxtProvider} from "../store/menu-header-contxt";
+
+function RefreshMarkers() {
+    const {profilesChange} = useContext(ProfileContext);
+    const {groupsChange} = useContext(GroupContext);
+    const {inventoryChange} = useContext(InventoryContext);
+    const {change: discoveryChange} = useContext(DiscoveryContext);
+    return <div data-test="restore-refresh-markers">
+        {[profilesChange, groupsChange, inventoryChange, discoveryChange].join(",")}
+    </div>;
+}
 
 function renderHeader(){
     // The Restore button now lives in the Header, which also renders Logout/Add/Apply
@@ -23,8 +38,11 @@ function renderHeader(){
                     <MockProfileContextProvider profileProps={{}}>
                         <MockGroupContextProvider>
                             <MockInventoryContextProvider>
-                                <Header/>
-                                <ErrorsModal/>
+                                <MockDiscoveryContextProvider>
+                                    <Header/>
+                                    <ErrorsModal/>
+                                    <RefreshMarkers/>
+                                </MockDiscoveryContextProvider>
                             </MockInventoryContextProvider>
                         </MockGroupContextProvider>
                     </MockProfileContextProvider>
@@ -61,6 +79,7 @@ describe("RestoreConfig", () => {
         await sleep(5);
 
         expect(screen.queryByText("Are you sure you want to restore the configuration from the section files on disk?")).toBeInTheDocument();
+        expect(screen.getByText(/review the restored drafts, then select apply changes/i)).toBeInTheDocument();
     })
 
     it("closes the confirmation dialog without calling the API when cancelled", async () => {
@@ -82,22 +101,31 @@ describe("RestoreConfig", () => {
         expect(api.post).not.toHaveBeenCalled();
     })
 
-    it("calls /load-config and shows the returned message when confirmed", async () => {
-        api.post.mockResolvedValueOnce({data: {message: "Configuration was restored from section files."}});
+    it("restores drafts and refreshes all four lists when confirmed", async () => {
+        const message = "Configuration drafts were restored from section files.";
+        let finishRestore;
+        api.post.mockReturnValueOnce(new Promise((resolve) => { finishRestore = resolve; }));
         await act(async () => renderHeader());
+        expect(screen.getByDataTest("restore-refresh-markers")).toHaveTextContent("true,true,true,false");
 
         const restoreButton = screen.getByDataTest("sc4snmp:restore-config-button");
         fireEvent.click(restoreButton);
         await sleep(5);
 
         const confirmButton = screen.getByDataTest("sc4snmp:restore-modal:confirm-button");
-        await act(async () => {
-            fireEvent.click(confirmButton);
-            await sleep(10);
-        });
+        await act(async () => fireEvent.click(confirmButton));
 
         expect(api.post).toHaveBeenCalledWith("/load-config");
-        expect(screen.queryByText("Configuration was restored from section files.")).toBeInTheDocument();
+        const applyButton = screen.getByDataTest("sc4snmp:apply-changes-button");
+        expect(applyButton).toHaveAttribute("aria-disabled", "true");
+        expect(restoreButton).toHaveAttribute("aria-disabled", "true");
+        expect(screen.getByDataTest("restore-refresh-markers")).toHaveTextContent("true,true,true,false");
+
+        await act(async () => finishRestore({data: {message}}));
+
+        expect(applyButton).not.toHaveAttribute("aria-disabled", "true");
+        expect(screen.queryByText(message)).toBeInTheDocument();
+        expect(screen.getByDataTest("restore-refresh-markers")).toHaveTextContent("false,false,false,true");
     })
 
     it("shows an error message when /load-config fails", async () => {
@@ -115,9 +143,10 @@ describe("RestoreConfig", () => {
         });
 
         expect(screen.queryByText("No section files found in the values directory to restore from.")).toBeInTheDocument();
+        expect(screen.getByDataTest("restore-refresh-markers")).toHaveTextContent("true,true,true,false");
     })
 
-    it("shows the restore button on all three tabs", async () => {
+    it("shows the restore button on Profiles", async () => {
         await act(async () => renderHeader());
 
         // MenuHeaderContxtProvider defaults activeTabId to "Profiles"; the Restore
